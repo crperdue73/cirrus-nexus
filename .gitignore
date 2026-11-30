@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Session/lab runtime artifacts (cleaned copies, backups)
+._clean_*.yml
+*.bak-*
+
+# Node
+node_modules/
+
+# Env / secrets
+.env
+*.log
