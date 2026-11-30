@@ -614,6 +614,12 @@ def _topology_node_names(topology_file):
 
 
 LABS_REJECTED: list = []
+# RUN 249 (2026-11-30, Selina): labs that LOAD and serve but ship no guide, so 'Lab Guide'
+# 404s for a student. Before this the only trace was a stderr print (run 239), which is
+# INVISIBLE: the unit does not wire StandardOutput=journald, so nobody reading health sees it.
+# Measured: demo-03 shipped without a .md and the gap was found by hand, not by the product.
+# A warning that no observer can read is not a check. Surfaced in /api/labs and /api/labs/reload.
+LABS_MISSING_GUIDE: list = []
 
 
 # RUN 2026-10-16: this map is INERT for the shipping tree -- kept, not deleted, and labelled so a
@@ -678,7 +684,7 @@ def _reload_labs() -> list:
     Each lab is now validated on its own; a malformed one is refused BY NAME, logged, and skipped,
     and the labs that do validate keep serving.
     """
-    global LABS, LABS_REJECTED
+    global LABS, LABS_REJECTED, LABS_MISSING_GUIDE
     _LABS_UNPARSEABLE.clear()
     discovered = _discover_labs()
     labs, rejected = [], []
@@ -718,8 +724,12 @@ def _reload_labs() -> list:
     LABS = labs
     LABS_REJECTED = rejected + list(_LABS_UNPARSEABLE)   # RUN 240: name the files that did not parse
     # RUN 239: say it out loud when a shipped lab has no guide, instead of letting a student discover it.
+    # RUN 249 (Selina): ...and SURFACE it. The stderr print below is invisible (no journald wiring),
+    # so also collect the ids into LABS_MISSING_GUIDE for the API to report.
+    LABS_MISSING_GUIDE = []
     for _lab in LABS:
         if _guide_path_for(_lab.id, lab=_lab) is None:
+            LABS_MISSING_GUIDE.append(_lab.id)
             print(f"[labs] WARNING: lab {_lab.id!r} ships no guide -- 'Lab Guide' will 404 for students",
                   file=sys.stderr)
     if LABS_REJECTED:
@@ -2013,7 +2023,9 @@ def root():
 
 @app.get("/api/labs")
 def list_labs():
-    return {"labs": LABS}
+    # RUN 249 (Selina): name any served lab that has no guide, so 'Lab Guide' 404s are
+    # discoverable by an operator instead of only by a student pressing the button.
+    return {"labs": LABS, "missing_guide": list(LABS_MISSING_GUIDE)}
 
 
 @app.get("/api/labs/{lab_id}")
@@ -2030,6 +2042,11 @@ def reload_labs():
     rejected = _reload_labs()
     _GRADER_CACHE.clear()
     out = {"status": "reloaded", "count": len(LABS)}
+    if LABS_MISSING_GUIDE:
+        # RUN 249 (Selina): a reload that leaves a lab without a guide is not a clean reload.
+        # Report the ids next to `skipped` so the operator sees it here, not in a student's 404.
+        out["status"] = "reloaded with warnings" if out["status"] == "reloaded" else out["status"]
+        out["missing_guide"] = list(LABS_MISSING_GUIDE)
     if rejected:
         # Surface WHICH definition was refused and why, instead of a bare 500 (run 222).
         out["status"] = "reloaded with skips"
