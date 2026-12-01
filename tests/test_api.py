@@ -138,6 +138,17 @@ class TestSessionRoundTrip(unittest.TestCase):
             "sw1": "sr_cli 'show interface irb0' >/dev/null 2>&1 && true",
             "sw2": "sr_cli 'show interface irb0' >/dev/null 2>&1 && true",
         },
+        # demo-03: all four hosts share 10.0.0.0/24 but are split across VLAN 10 / VLAN 20
+        # by the switch's own commit. The key assertion is NEGATIVE -- pc-a must NOT reach
+        # pc-c and pc-c must NOT reach pc-a (same subnet, other VLAN). The sw1 check only
+        # needs to read bridge-domains; the grader owns the isolation verdict.
+        "demo-03-vlan-segmentation-on-a-real-switch-unsolved": {
+            "pc-a": "ip addr add 10.0.0.1/24 dev eth1 && ip link set eth1 up",
+            "pc-b": "ip addr add 10.0.0.2/24 dev eth1 && ip link set eth1 up",
+            "pc-c": "ip addr add 10.0.0.3/24 dev eth1 && ip link set eth1 up",
+            "pc-d": "ip addr add 10.0.0.4/24 dev eth1 && ip link set eth1 up",
+            "sw1": "sr_cli 'show network-instance vlan10 bridge-table' >/dev/null 2>&1 && true",
+        },
     }
     # The lab the fail-path test uses (first demo, lightest to start).
     FAIL_LAB = "demo-01-two-pcs-and-a-real-switch-unsolved"
