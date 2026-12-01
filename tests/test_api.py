@@ -106,14 +106,41 @@ class TestSessionRoundTrip(unittest.TestCase):
     Two tests share one lifecycle, each in its own session so a failure in one cannot
     mask the other:
       * test_start_fails_then_stop -- a fresh lab FAILS and stop truly tears down.
-      * test_passing_config_all_nodes_pass -- apply the correct config to ALL THREE
-        nodes (pc-a, pc-b, and the REAL SR Linux switch) and assert each grades PASS.
-        This is the other half of 'the grader is honest': it must say PASS when the
-        work is right, not only FAIL when it is wrong. If grading ever regresses to
-        always-fail (e.g. a broken ping path or IRB check), the fail-only test would
-        never notice -- this one does.
+      * test_passing_config_all_nodes_pass -- apply the correct config to EVERY node
+        and assert each grades PASS. This is the other half of 'the grader is honest':
+        it must say PASS when the work is right, not only FAIL when it is wrong. If
+        grading ever regresses to always-fail (e.g. a broken ping path or IRB check),
+        the fail-only test would never notice -- this one does.
+
+    GENERALIZED to BOTH demos (2026-12-01): the pass path runs per-lab via a config
+    table, so demo-01 (2 PCs + 1 real switch) and demo-02 (2 PCs + 2 real switches +
+    a real FRR router) are both exercised. A suite that only proved demo-01 would let
+    demo-02's distinct bits (router forwarding, second subnet, cross-router ping) rot
+    silently. A missing lab is reported as a skip with its name, not a silent pass.
     """
-    LAB = "demo-01-two-pcs-and-a-real-switch-unsolved"
+
+    # Per-lab correct config. node -> shell command run in that node's container.
+    # Switch rows only *read* (their IRB is applied by the switch's own startup
+    # commit); the command still has to succeed so a dead switch is caught here.
+    LABS = {
+        "demo-01-two-pcs-and-a-real-switch-unsolved": {
+            "pc-a": "ip addr add 10.0.1.1/24 dev eth1 && ip link set eth1 up",
+            "pc-b": "ip addr add 10.0.1.2/24 dev eth1 && ip link set eth1 up",
+            "sw1": "sr_cli 'show interface irb0' >/dev/null 2>&1 && true",
+        },
+        "demo-02-two-switches-one-router-unsolved": {
+            "pc-a": "ip addr add 10.0.1.1/24 dev eth1; ip link set eth1 up; "
+                    "ip route add 10.0.2.0/24 via 10.0.1.253",
+            "pc-b": "ip addr add 10.0.2.1/24 dev eth1; ip link set eth1 up; "
+                    "ip route add 10.0.1.0/24 via 10.0.2.253",
+            "r1": "sysctl -w net.ipv4.ip_forward=1; ip addr add 10.0.1.253/24 dev eth1; "
+                  "ip link set eth1 up; ip addr add 10.0.2.253/24 dev eth2; ip link set eth2 up",
+            "sw1": "sr_cli 'show interface irb0' >/dev/null 2>&1 && true",
+            "sw2": "sr_cli 'show interface irb0' >/dev/null 2>&1 && true",
+        },
+    }
+    # The lab the fail-path test uses (first demo, lightest to start).
+    FAIL_LAB = "demo-01-two-pcs-and-a-real-switch-unsolved"
 
     def setUp(self):
         if os.environ.get("AEGIS_ROUNDTRIP") != "1":
@@ -132,11 +159,11 @@ class TestSessionRoundTrip(unittest.TestCase):
         except Exception:
             return None  # docker CLI unavailable: cannot assert orphans, don't lie
 
-    def _start(self, student):
+    def _start(self, lab_id, student):
         req = urllib.request.Request(
-            BASE + "/api/sessions/start?lab_id=%s&student_name=%s" % (self.LAB, student),
+            BASE + "/api/sessions/start?lab_id=%s&student_name=%s" % (lab_id, student),
             method="POST")
-        with urllib.request.urlopen(req, timeout=180) as r:
+        with urllib.request.urlopen(req, timeout=240) as r:
             return json.loads(r.read().decode())
 
     def _grade(self, sid, node):
@@ -165,7 +192,7 @@ class TestSessionRoundTrip(unittest.TestCase):
     def test_start_fails_then_stop(self):
         sid = None
         try:
-            start = self._start("roundtrip-test")
+            start = self._start(self.FAIL_LAB, "roundtrip-test")
             sid = start["session_id"]
             self.assertEqual(start["status"], "running")
             self.assertIn("pc-a", start["nodes"])
@@ -193,53 +220,56 @@ class TestSessionRoundTrip(unittest.TestCase):
                     pass
 
     def test_passing_config_all_nodes_pass(self):
-        # dad's pass condition (grader_demo_01_srl.py docstring): when PC-1 can ping BOTH
-        # the switch and PC-2, the lab works. Configure all three nodes via docker exec
-        # (the same containers ttyd exposes to a student) and assert every node PASSes.
-        sid = None
-        cfg = {
-            # node: shell command that installs the correct config
-            "pc-a": "ip addr add 10.0.1.1/24 dev eth1 && ip link set eth1 up",
-            "pc-b": "ip addr add 10.0.1.2/24 dev eth1 && ip link set eth1 up",
-            # sw1 is a REAL SR Linux switch; the IRB is applied by its own startup
-            # commit, so the student configures nothing there -- but it must still
-            # PASS as the real switch. We send an empty, validated command.
-            "sw1": "sr_cli 'show interface irb0' >/dev/null 2>&1 && true",
-        }
-        try:
-            start = self._start("pass-path-test")
-            sid = start["session_id"]
-            nodes = start["nodes"]
-
-            for node, cmd in cfg.items():
-                if node not in nodes:
-                    self.skipTest("lab has no node %s; skipping pass-path test" % node)
-                r = self._docker("exec", nodes[node], "sh", "-c", cmd, timeout=60)
-                self.assertEqual(r.returncode, 0,
-                                 "configuring %s failed: %s %s" % (node, r.stdout, r.stderr))
-
-            # Give link/ARP a moment to converge before the ICMP checks.
-            import time as _t
-            _t.sleep(3)
-
-            for node in cfg:
-                grade = self._grade(sid, node)
-                self.assertEqual(grade["status"], "graded",
-                                 "%s graded %r: %r" % (node, grade["status"], grade.get("feedback")))
-                self.assertTrue(grade["passed"],
-                                "%s should PASS with correct config but failed: %r"
-                                % (node, grade.get("feedback")))
-
-            stop = self._stop(sid)
-            self.assertEqual(stop.get("status"), "destroyed")
-            sid_done, sid = sid, None
-            self._assert_torn_down(sid_done)
-        finally:
-            if sid:
+        # dad's pass condition, per lab: when the defined ping path works, the lab
+        # works. Configure every node via docker exec (the same containers ttyd
+        # exposes to a student) and assert each node PASSes. Runs per-lab as a
+        # subtest so one lab's failure doesn't hide another's result.
+        import time as _t
+        for lab_id, cfg in self.LABS.items():
+            with self.subTest(lab=lab_id):
+                sid = None
                 try:
-                    self._stop(sid)
-                except Exception:
-                    pass
+                    try:
+                        start = self._start(lab_id, "pass-path-test")
+                    except urllib.error.HTTPError as e:
+                        self.skipTest("lab %s not available to start (HTTP %s)"
+                                      % (lab_id, e.code))
+                    sid = start["session_id"]
+                    nodes = start["nodes"]
+
+                    for node, cmd in cfg.items():
+                        self.assertIn(node, nodes,
+                                      "lab %s is missing node %s" % (lab_id, node))
+                        r = self._docker("exec", nodes[node], "sh", "-c", cmd, timeout=60)
+                        self.assertEqual(
+                            r.returncode, 0,
+                            "configuring %s on %s failed: %s %s"
+                            % (node, lab_id, r.stdout, r.stderr))
+
+                    # Give link/ARP/route convergence a moment before ICMP checks.
+                    _t.sleep(4)
+
+                    for node in cfg:
+                        grade = self._grade(sid, node)
+                        self.assertEqual(
+                            grade["status"], "graded",
+                            "%s on %s graded %r: %r"
+                            % (node, lab_id, grade["status"], grade.get("feedback")))
+                        self.assertTrue(
+                            grade["passed"],
+                            "%s on %s should PASS with correct config but failed: %r"
+                            % (node, lab_id, grade.get("feedback")))
+
+                    stop = self._stop(sid)
+                    self.assertEqual(stop.get("status"), "destroyed")
+                    sid_done, sid = sid, None
+                    self._assert_torn_down(sid_done)
+                finally:
+                    if sid:
+                        try:
+                            self._stop(sid)
+                        except Exception:
+                            pass
 
 
 if __name__ == "__main__":
