@@ -329,6 +329,121 @@ class TestSessionRoundTrip(unittest.TestCase):
                             pass
 
 
+class TestSessionRecovery(unittest.TestCase):
+    """Restart recovery: reconcile_sessions() must re-adopt OUR containers, nobody else's.
+
+    WHY this is a real check and not ceremony: SESSIONS is in-memory. A crash, a
+    systemd reload, or a deploy makes the app forget every lab it deployed while the
+    clab-* containers keep running and eating the host. GET /api/sessions then reports
+    0 sessions with live containers on the box -- the product's view of reality and the
+    host's actual state diverge, and the orphans are unaddressable (cannot be listed,
+    graded, or stopped by id). reconcile_sessions() runs on startup to rebuild SESSIONS
+    from `docker ps`, gated by the `aegis.session.id` ownership label so it NEVER adopts
+    a lab we did not deploy (Ethan's lab, a hand-run lab) -- before that gate existed it
+    swept in hex-suffixed foreign labs and exposed a STOP route that tore them down.
+
+    NONE of that path had a test. It is exactly the kind of thing that rots silently:
+    nothing on a healthy run exercises it, so a regression (label not stamped, gate too
+    loose, digest not resolved) ships green and is discovered only after a real restart,
+    by a student whose lab came back as a zombie.
+
+    HEAVY: deploys a real container (~1 min start). Skipped unless AEGIS_ROUNDTRIP=1.
+
+    How 'restart' is simulated honestly: the live server is a SEPARATE process, so this
+    test cannot clear its in-memory SESSIONS. Instead it drops a container with the
+    ownership label, then runs reconcile_sessions() in a FRESH python subprocess that
+    imports the backend module (empty SESSIONS, exactly the state after a restart).
+    `docker ps` is host-wide, so the fresh process sees the same containers. The two
+    assertions that matter: (1) our labeled lab IS adopted with its real nodes, and
+    (2) an UNLABELED clab-* decoy is NOT adopted (the ownership gate).
+    """
+
+    LAB = "demo-01-two-pcs-and-a-real-switch-unsolved"
+
+    def setUp(self):
+        if os.environ.get("AEGIS_ROUNDTRIP") != "1":
+            self.skipTest("set AEGIS_ROUNDTRIP=1 to run the (heavy) live recovery test")
+
+    def _docker(self, *args, timeout=60):
+        import subprocess
+        return subprocess.run(["docker"] + list(args), capture_output=True, text=True,
+                              timeout=timeout)
+
+    def _backend_dir(self):
+        import subprocess
+        # The running unit is ExecStart=.../backend/main.py; derive it from the module.
+        # AEGIS_ROUNDTRIP tests assume they sit in the same repo as backend/.
+        here = os.path.dirname(os.path.abspath(__file__))
+        return os.path.join(os.path.dirname(here), "backend")
+
+    def _reconcile_in_fresh_process(self):
+        """Run reconcile_sessions() in a NEW python that imports the backend fresh.
+
+        Returns (adopted_count, {sid: sorted(node names)}). This is the restart:
+        empty SESSIONS, real containers on the host.
+        """
+        import subprocess
+        code = (
+            "import sys, json;"
+            "sys.path.insert(0, %r);"
+            "import main;"
+            "n = main.reconcile_sessions();"
+            "print(json.dumps({'n': n, 'sessions': "
+            "{sid: sorted(s.get('nodes', {}).keys()) for sid, s in main.SESSIONS.items()}}))"
+        ) % self._backend_dir()
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           timeout=180)
+        self.assertEqual(r.returncode, 0,
+                         "fresh-process reconcile failed: %s\n%s" % (r.stdout, r.stderr))
+        payload = json.loads(r.stdout.strip().splitlines()[-1])
+        return payload["n"], payload["sessions"]
+
+    def _start(self, lab_id, student):
+        req = urllib.request.Request(
+            BASE + "/api/sessions/start?lab_id=%s&student_name=%s" % (lab_id, student),
+            method="POST")
+        with urllib.request.urlopen(req, timeout=240) as r:
+            return json.loads(r.read().decode())
+
+    def _stop(self, sid):
+        req = urllib.request.Request(BASE + "/api/sessions/%s/stop" % sid, method="POST")
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return json.loads(r.read().decode())
+
+    def test_adopts_our_lab_and_ignores_foreign_container(self):
+        import subprocess
+        start = self._start(self.LAB, "recovery-test")
+        sid, nodes = start["session_id"], start["nodes"]
+        decoy = None
+        try:
+            # A decoy that LOOKS like a clab lab but carries no ownership label -- the
+            # shape of a hand-run / another agent's lab. Reconcile must leave it alone.
+            decoy = "clab-recoverydecoy-%s-pc-x" % ("deadbeef")
+            self._docker("run", "-d", "--name", decoy, "--network", "none",
+                         "alpine", "sleep", "300")
+
+            adopted, sessions = self._reconcile_in_fresh_process()
+
+            # (1) OUR labeled lab is re-adopted with the same nodes it was started with.
+            self.assertIn(sid, sessions,
+                          "restart did not re-adopt our own lab %s (adopted=%r); a live "
+                          "container would become an unaddressable orphan" % (sid, adopted))
+            self.assertEqual(sorted(nodes.keys()), sessions[sid],
+                             "reconciled node set diverged from the deployed node set")
+
+            # (2) The unlabeled decoy was NOT adopted (the ownership gate held).
+            self.assertNotIn("deadbeef", sessions,
+                             "reconcile adopted an UNLABELED container (ownership gate "
+                             "regressed) -- it would expose a STOP route to a foreign lab")
+        finally:
+            if decoy:
+                self._docker("rm", "-f", decoy)
+            try:
+                self._stop(sid)
+            except Exception:
+                pass
+
+
 if __name__ == "__main__":
     try:
         _get("/api/labs")
