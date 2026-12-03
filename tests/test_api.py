@@ -78,6 +78,52 @@ class TestLabsAPI(unittest.TestCase):
             self.assertEqual(st, 200, "guide 404s for lab %s" % lab["id"])
             self.assertTrue(text.strip(), "guide is empty for lab %s" % lab["id"])
 
+    def test_inlab_commands_are_readable_on_each_node(self):
+        # DEFECT FOUND LIVE 2026-12-02 (Selina): demo-03's instructions told the student to run
+        # `sr_cli 'show network-instance vlan10 bridge-table mac-learning'`. The real SR Linux
+        # switch rejects it ("Unknown token 'mac-learning'"; the path is `mac-table all`), so a
+        # student following the guide hits a parse error. Instructions are product surface.
+        #
+        # This test does the cheap half of that proof WITHOUT deploying anything: every
+        # `sr_cli '<words>'` referenced in a lab's instructions must name a valid top-level
+        # subtree of SR Linux's show tree, checked against a known-good table. It cannot prove
+        # the command returns data (that needs a live switch -- see the round-trip), but it
+        # catches an invented/misspelled token, which is how the defect got in.
+        #
+        # KNOWN_GOOD is measured from `sr_cli show ... ?` on aegis/srlinux:latest, not guessed.
+        # Extend it only with a token you have actually seen the switch accept.
+        import re
+        KNOWN_GOOD = {
+            "show network-instance": {"vlan10", "vlan20"},
+        }
+        VALID_SHOW_TREES = {"network-instance", "interface", "system", "version", "platform"}
+
+        def _bad_srl_cli(cmd):
+            m = re.match(r"sr_cli\s+'?show\s+([a-z-]+)", cmd.strip())
+            if not m:
+                return None  # not a show command we can judge cheaply
+            tree = m.group(1)
+            if tree not in VALID_SHOW_TREES:
+                return "show %s is not a valid SR Linux show subtree" % tree
+            ni = re.match(
+                r"sr_cli\s+'?show\s+network-instance\s+(\S+)\s+bridge-table\s+([a-z-]+)",
+                cmd.strip())
+            if ni:
+                if ni.group(2) not in ("mac-table", "endpoint"):
+                    return ("network-instance ... bridge-table %s is not a valid SR Linux "
+                            "option (have: mac-table, endpoint)" % ni.group(2))
+            return None
+
+        _, body = _get("/api/labs")
+        for lab in body["labs"]:
+            for text in lab.get("instructions") or []:
+                # An instruction may embed sr_cli in a sentence; find every quoted command.
+                for cmd in re.findall(r"sr_cli '[^']+'", text):
+                    why = _bad_srl_cli(cmd.lower())
+                    self.assertIsNone(
+                        why, "lab %s instructs an invalid switch command (%s): %s"
+                        % (lab["id"], why, cmd))
+
     def test_reload_reports_status_and_count(self):
         status, body = _post("/api/labs/reload")
         self.assertEqual(status, 200)

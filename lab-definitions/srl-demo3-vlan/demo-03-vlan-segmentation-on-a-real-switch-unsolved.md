@@ -79,8 +79,8 @@ start-up commit succeeded (VLANs/bridge-domains are configured there, not by you
 
 Optional, on the switch:
 ```
-sr_cli 'show network-instance vlan10 bridge-table mac-learning'
-sr_cli 'show network-instance vlan20 bridge-table mac-learning'
+sr_cli 'show network-instance vlan10 bridge-table mac-table all'
+sr_cli 'show network-instance vlan20 bridge-table mac-table all'
 ```
 Each VLAN should have learned only the MACs of its own hosts.
 

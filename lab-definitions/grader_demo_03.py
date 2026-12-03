@@ -3,8 +3,9 @@ AEGIS — DEMO Lab 03 Grader (REAL SWITCH): VLAN Segmentation on a Nokia SR Linu
 Lab: Demo 3 — VLAN Segmentation on a Real Switch (SR Linux) 🖥️🔀🖥️🖥️🔀🖥️
 
 Pass condition:
-  - pc-a and pc-b both addressed in VLAN 10 (10.10.0.0/24) and can ping EACH OTHER.
-  - pc-c and pc-d both addressed in VLAN 20 (10.20.0.0/24) and can ping EACH OTHER.
+  - all four hosts addressed in 10.0.0.0/24 (pc-a .1, pc-b .2, pc-c .3, pc-d .4);
+    pc-a and pc-b are VLAN 10, pc-c and pc-d are VLAN 20 (enforced by the switch commit).
+  - pc-a can ping pc-b and pc-c can ping pc-d (intra-VLAN reachability).
   - Cross-VLAN traffic is BLOCKED: pc-a cannot reach pc-c, and pc-c cannot reach pc-a.
   - sw1 is a REAL SR Linux switch carrying bridge-domain vlan10 and vlan20.
 

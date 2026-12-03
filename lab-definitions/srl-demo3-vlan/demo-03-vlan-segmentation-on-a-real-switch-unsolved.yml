@@ -37,7 +37,7 @@ metadata:
   - The switch (SR Linux) is a REAL switch; VLAN 10 (ports e1-1,e1-2) and VLAN 20 (ports e1-3,e1-4) are applied by the switch's own start-up commit. If that commit is rejected (Unacceptable syslog configuration / log_mgr), the VLANs never come up — that is a host condition, not your config. See "The switch's start-up commit" in the guide.
   - 'From PC-A: ping 10.0.0.2 (PC-B, same VLAN — MUST reply). Then ping 10.0.0.3 (PC-C, SAME subnet but OTHER VLAN — must NOT reply; silence is the proof the VLANs are isolated. On a flat switch this ping would succeed.)'
   - 'From PC-C: ping 10.0.0.4 (PC-D, same VLAN — MUST reply) and ping 10.0.0.1 (PC-A, same subnet / other VLAN — must NOT reply).'
-  - 'Optional: on the switch, sr_cli ''show network-instance vlan10 bridge-table mac-learning'' — each VLAN learns only its own MACs.'
+  - 'Optional: on the switch, sr_cli ''show network-instance vlan10 bridge-table mac-table all'' — each VLAN learns only its own MACs.'
   competencies:
   - VLANs and bridge-domains on a real switch
   - Access-port VLAN assignment
