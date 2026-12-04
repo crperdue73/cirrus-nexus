@@ -62,6 +62,28 @@ TTYD_PROCS: dict = {}  # port -> subprocess.Popen
 # images (e.g. alpine PCs) are deliberately NOT part of the substrate identity.
 AEGIS_SUBSTRATE_IMAGE = "aegis/frr:latest"
 
+# How long `containerlab deploy` may take before the session is declared failed.
+#
+# Measured 2026-11-27 on dept-dragon-tech: the two-SR-Linux demo (demo-02, 5
+# nodes) takes ~53s warm and longer cold, against a hardcoded 60s -- so the lab
+# deployed fine by hand but every session 500'd with `containerlab deploy ...
+# timed out after 60 seconds`. A timeout that equals the typical runtime is not
+# a timeout, it is a coin flip. 180s gives 3x headroom on the slowest lab we
+# ship and still fails a genuinely wedged deploy inside a session start.
+# Override with AEGIS_DEPLOY_TIMEOUT (seconds) on hosts with slow disks.
+AEGIS_DEPLOY_TIMEOUT = int(os.environ.get("AEGIS_DEPLOY_TIMEOUT", "180"))
+
+# How long `containerlab destroy` may take before teardown is declared failed.
+#
+# Measured 2026-11-29 on dept-dragon-tech: demo-03 (5 nodes) teardown ran past a
+# hardcoded 30s, the destroy was killed mid-flight, and 3 of its 5 containers stayed
+# UP and registered while the session stayed listed with no error the caller could
+# act on -- a leaked lab. Same defect class as the deploy timeout above: a timeout
+# that equals the typical runtime is a coin flip. 120s gives headroom on the slowest
+# lab we ship and still fails a wedged destroy inside a stop. Override with
+# AEGIS_DESTROY_TIMEOUT (seconds).
+AEGIS_DESTROY_TIMEOUT = int(os.environ.get("AEGIS_DESTROY_TIMEOUT", "120"))
+
 # Attributed-lab identity prefixes.
 #
 # `sha256:`      — the lab includes the pinned AEGIS substrate; the value is that
@@ -1015,6 +1037,43 @@ GHOST_REAP_SECONDS = int(os.environ.get("NEXUS_GHOST_REAP_SECONDS", "120"))
 GHOST_REAP_ENABLED = os.environ.get("NEXUS_GHOST_REAP", "1") not in ("0", "false", "False")
 
 
+def _classify_lost_nodes(sessions: dict, live_names: set[str]) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """Pure classification of the ghost-reaper's per-session decision.
+
+    Given the in-memory registry (`sessions`: sid -> session dict) and the set of
+    container names docker reports live (`live_names`), return:
+      - `dropped`: session ids with NO live container at all (the classic ghost)
+      - `degraded`: (sid, dead_node_names) for sessions that still have SOME live
+        containers but whose registry lists nodes with no live container.
+
+    Extracted from `_ghost_reap_loop` on 2026-12-04 so the PARTIAL-loss path
+    (added 2026-11-29) is unit-testable WITHOUT docker or the async loop. The loop
+    only applies the result; every decision that could lie about a lab's state is
+    made here, in one place a witness can call.
+
+    The name convention is containerlab's: a container is `clab-<topology>-<sid>-<node>`,
+    so `-<sid>-` anchors the boundary and the trailing segment after it is the node.
+    """
+    dropped: list[str] = []
+    degraded: list[tuple[str, list[str]]] = []
+    for sid in list(sessions.keys()):
+        mine = [n for n in live_names if f"-{sid}-" in n]
+        if not mine:
+            dropped.append(sid)
+            continue
+        session = sessions.get(sid) or {}
+        reg_nodes = session.get("nodes") or {}
+        alive_nodes = set()
+        for n in mine:
+            idx = n.find(f"-{sid}-")
+            if idx != -1:
+                alive_nodes.add(n[idx + len(f"-{sid}-"):])
+        dead_nodes = [n for n in reg_nodes if n not in alive_nodes]
+        if dead_nodes:
+            degraded.append((sid, dead_nodes))
+    return dropped, degraded
+
+
 async def _ghost_reap_loop():
     while True:
         try:
@@ -1033,11 +1092,19 @@ async def _ghost_reap_loop():
                 print(f"[ghost-reap] docker ps failed, skipping: {e}")
                 continue
 
-            dropped = []
-            for sid in list(SESSIONS.keys()):
-                mine = [n for n in live if f"-{sid}-" in n]
-                if not mine:
-                    dropped.append(sid)
+            # PARTIAL loss (added 2026-11-29): a failed/aborted destroy can remove
+            # SOME containers while others stay up. The registry then lists nodes
+            # that no longer exist and still advertises status="running" -- GET
+            # /api/sessions lies about a lab that is half gone. Measured live: a
+            # 5-node demo-03 with pc-b/c/d removed by hand still reported nodes
+            # [pc-a,pc-b,pc-c,pc-d,sw1], running. Grading was protected by the
+            # pinned-digest re-check (it refuses), but the advertised NODE SET was
+            # false. Prune the dead nodes and mark the session degraded so the
+            # surface matches the host. Do NOT drop the whole session: surviving
+            # containers are still addressable and stoppable.
+            # The classification itself lives in _classify_lost_nodes() so it can be
+            # unit-tested without docker or this async loop.
+            dropped, degraded = _classify_lost_nodes(SESSIONS, live)
             for sid in dropped:
                 session = SESSIONS.pop(sid, None)
                 # best-effort: release any ttyd ports the ghost still held
@@ -1047,6 +1114,20 @@ async def _ghost_reap_loop():
                                        capture_output=True, timeout=10)
                 except Exception:
                     pass
+            for sid, dead in degraded:
+                session = SESSIONS.get(sid)
+                if not session:
+                    continue
+                for n in dead:
+                    session.get("nodes", {}).pop(n, None)
+                    session.get("ttyd", {}).pop(n, None)
+                # A partial loss is never a clean "running" lab. Mark it so any surface
+                # that reads status tells the truth instead of saying the lab is fine.
+                session["status"] = "degraded"
+                session["degraded_nodes"] = dead
+                print(f"[ghost-reap] session {sid} DEGRADED: node(s) {dead} have no live "
+                      f"container; pruned from registry (remaining: "
+                      f"{sorted(session.get('nodes', {}).keys())})")
             if dropped:
                 print(f"[ghost-reap] dropped {len(dropped)} ghost session(s): {dropped} "
                       f"(registry {before} -> {len(SESSIONS)})")
@@ -1437,7 +1518,7 @@ def deploy_lab(lab: LabDef, session_id: str) -> dict:
     try:
         result = subprocess.run(
             ["containerlab", "deploy", "-t", str(clean_path), "--reconfigure"],
-            capture_output=True, text=True, timeout=60
+            capture_output=True, text=True, timeout=AEGIS_DEPLOY_TIMEOUT
         )
     finally:
         _remove_clean_copy(lab.topology_file, session_id)
@@ -1712,10 +1793,20 @@ def destroy_lab(lab: LabDef, session_id: str):
     """Destroy a session-specific ContainerLab topology."""
     clean_path, _ = _prepare_topology(lab, session_id)
     try:
-        subprocess.run(
+        # A non-zero destroy is NOT a clean teardown. Before 2026-11-29 this return
+        # code was ignored and the timeout (30s) was shorter than a real teardown, so
+        # a killed destroy left containers UP while the session looked stopped. Both
+        # are now surfaced: a failed destroy raises, and callers can refuse to report
+        # the session stopped when its containers are still running.
+        proc = subprocess.run(
             ["containerlab", "destroy", "-t", str(clean_path), "--cleanup"],
-            capture_output=True, timeout=30
+            capture_output=True, text=True, timeout=AEGIS_DESTROY_TIMEOUT
         )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                "containerlab destroy exited %d: %s"
+                % (proc.returncode, (proc.stderr or proc.stdout or "").strip()[:300])
+            )
     finally:
         _remove_clean_copy(lab.topology_file, session_id)
 
@@ -1748,6 +1839,16 @@ def grade_config(session_id: str, lab_id: str, node: str) -> GraderResult:
     # digest; this makes the citation TRUE OF WHAT WAS EXAMINED rather than true of what once was.
     _live_digest = resolve_runtime_digest(session.get("nodes") or {})
     if not _live_digest or _live_digest != digest:
+        # A DEGRADED session (2026-11-29) changed composition because containers DIED, not because
+        # someone swapped a substrate. The generic "system fault" message is true but gives the student
+        # no way forward. When we KNOW which nodes were lost, say so and give the one working remedy.
+        if session.get("status") == "degraded" and session.get("degraded_nodes"):
+            return _refused_result_with(
+                "The lab lost node(s) %s when their containers went down, so its substrate no longer "
+                "matches what was pinned at start and no grade can be cited against it. This is a "
+                "system fault, not something about your configuration. Restart the lab (End Lab, "
+                "then Start Lab) and reconfigure." % ", ".join(sorted(session.get("degraded_nodes")))
+            )
         return _refused_result_with(
             "The substrate under this session does not match the one it was pinned to (expected %s, "
             "found %s), so a grade cannot be cited against it. This is a system fault, not something "
@@ -1764,6 +1865,18 @@ def grade_config(session_id: str, lab_id: str, node: str) -> GraderResult:
     # "Node 'r1' is not running ... restart the lab", which is advice that can never work:
     # Demo 1 has no r1. Say what is true instead.
     if node not in (session.get("nodes") or {}):
+        # A DEGRADED session (2026-11-29) had this node until containers died and the ghost
+        # reaper pruned it from the registry. Telling the student "this lab has no node X" is
+        # then FALSE -- it did have one, and it was lost. Say what actually happened and give
+        # the only advice that works: restart the lab. This is not a verdict about config.
+        if session.get("status") == "degraded" and node in (session.get("degraded_nodes") or []):
+            return _refused_result_with(
+                "Node '%s' was lost when the lab's containers went down, so there is nothing "
+                "to grade here — this is not a verdict about your configuration. A partial "
+                "container failure leaves the rest of the lab in an untrustworthy state. "
+                "Restart the lab (End Lab, then Start Lab) and reconfigure."
+                % node
+            )
         return _refused_result_with(
             "This lab has no node '%s' — nothing to grade. The nodes here are: %s. "
             "This is not a verdict about your configuration."

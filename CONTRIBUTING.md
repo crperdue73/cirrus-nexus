@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 21 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 22 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -39,6 +39,7 @@ python3 tools/check_adding_a_lab_doc.py       # 21. ADDING-A-LAB.md's grader con
 python3 tools/check_deploy_sync.py            # 22. the tree the service actually serves vs this repo — local only
 python3 tools/check_substrate_pin.py          # 23. the substrate digest the grader accepts vs the image docker has loaded — local only
 python3 tools/check_switch_refusals.py        # 24. demo-02/demo-03 stopped-or-absent switch refuses; a running one still grades — local only
+python3 tools/check_ghost_reap_classification.py  # 25. ghost-reaper tells a dropped, a degraded and a healthy lab apart — local only
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 

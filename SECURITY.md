@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 21 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 22 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -107,7 +107,11 @@ way `install.sh` and `backend/main.py` hash it, so a rebuild that missed the ins
 before a session starts and refuses to grade), `tools/check_switch_refusals.py` (the demo-02 irb0 and
 demo-03 VLAN switch paths under a fake `docker`: a stopped or absent switch is refused with `status:
 "refused"` while a running-but-wrong one is still a real verdict and a running-correct one still passes,
-so a regression that turns every non-pass into a refusal, or lets a dead switch be scored red, fails)
+so a regression that turns every non-pass into a refusal, or lets a dead switch be scored red, fails),
+`tools/check_ghost_reap_classification.py` (the ghost-reaper's per-session split: a session with no
+live container is DROPPED, one with some containers still up but a registry node gone is marked
+degraded with exactly the dead node(s) pruned, and a fully-live lab is left alone — the split
+`grade_config` relies on to refuse a half-dead lab as a system fault instead of scoring the student)
 — are written and verified but **not yet in the workflow**:
 this repo's automation token is refused on workflow paths (re-measured 2026-11-03, re-confirmed
 2026-11-05), so adding them takes
