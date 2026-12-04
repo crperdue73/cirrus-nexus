@@ -143,8 +143,11 @@ Five things you should know before you start, because they are **not pinned or c
   Nokia's image). See [Known
   limitations](#known-limitations-read-these-before-you-rely-on-it).
 - **`requirements.txt` ships no version constraints.** It lists three packages — `fastapi`, `uvicorn`,
-  `pyyaml` — and `install.sh` installs exactly those, unpinned (`pip3 install --break-system-packages
-  fastapi uvicorn pyyaml`, with a plain `pip3 install` fallback) — not `pip install -r requirements.txt`.
+  `pyyaml` — and `install.sh` installs from that file (`pip3 install --break-system-packages -r
+  requirements.txt`, with a plain `pip3 install -r` fallback). It reads the file rather than a
+  hardcoded list, and exits if the file is missing, so a dependency added there cannot be silently
+  absent on a fresh host. The file is also copied into the install directory so the deployed tree
+  can be audited against the repo (`tools/check_deploy_sync.py`).
   The backend also imports `pydantic`, but only for two `BaseModel` subclasses (no validators, no
   `Field`), and it is not named in either file. Nothing here fixes *which* FastAPI you get.
 - **Disk: the "4 GB free" figure is derived. The compressed size below was measured; the on-disk total
@@ -492,7 +495,7 @@ platform for its two shipped labs; it is not a finished product. What that means
 | [`docs/RELEASE-NOTES-v0.1.0-draft.md`](docs/RELEASE-NOTES-v0.1.0-draft.md) | release notes for `v0.1.0` — **historical draft**; the tag exists, its GitHub Release was never published (see `v0.2.0`) |
 | [`CONFERENCE.md`](CONFERENCE.md) | booth-operator cheat sheet (install, ports, troubleshooting, reset) — **draft / not maintained**; install & lab-catalog sections corrected to this tree |
 | [`HANDOFF-2026-09-22.md`](HANDOFF-2026-09-22.md) | dated handoff note from a 2026-09-22 demo drive — **historical / not maintained**; counts and lab names in it describe a wider tree than this release (see the banner in the file) |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the ground rules, and the checks to run before pushing (four run in CI, 18 are claim checkers run by hand) |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the ground rules, and the checks to run before pushing (four run in CI, 21 are claim checkers run by hand) |
 | [`SECURITY.md`](SECURITY.md) | how to report a vulnerability privately, the threat model (unauthenticated by design), what's in scope, and the automated checks that exist (four in CI, ten by hand, and no more) |
 | [`CHANGELOG.md`](CHANGELOG.md) | what changed, newest first |
 | [`10-archive/topology-audit-2026-06-09.md`](10-archive/topology-audit-2026-06-09.md) | dated 2026-06-09 topology audit — **historical**, describes a pre-release layout (see `docs/OPERATIONS.md` → Archive). Renamed from `SUMMARY-for-Dad.md` on 2026-10-30 |
@@ -591,7 +594,16 @@ the tag list, the Python floor, containerlab, FastAPI, the CI workflow path, and
 and `tools/check_adding_a_lab_doc.py` for `docs/ADDING-A-LAB.md`'s grader contract (that a shipped
 grader exports `grade` and `grade_all`, that `grade()` returns exactly the result keys the doc names
 — including the three-state `status` — and that the loader's skip rules and grader lookup directories
-match the source) is written, applies cleanly
+match the source), `tools/check_deploy_sync.py` for the tree the running unit serves against this repo
+(every deployment-relevant file and all of `lab-definitions/`, so a fix present here but never installed
+fails loudly instead of passing as "shipped"), and `tools/check_substrate_pin.py` for the substrate
+digest the grader accepts against the image docker actually has loaded (`assets/installed-image-id.txt`
+vs the live layer chain of `aegis/frr:latest`, hashed the same byte-for-byte way `install.sh` and
+`backend/main.py` hash it, so a rebuild that missed the install record is caught before a session starts
+and refuses to grade), and `tools/check_switch_refusals.py` for the demo-02/demo-03 switch paths (a
+stopped or absent SR Linux switch is refused as `status: "refused"`, a running-but-wrong one is still a
+real configuration verdict, and a running-correct one still passes — so neither a dead switch scored red
+nor a blanket-refuse-everything regression can hide) is written, applies cleanly
 to `main`, and is not pushed, because
 this repo's automation token is refused on workflow paths, so it needs a human with `workflow` scope
 (re-measured 2026-11-05; as of that date the token cannot push the patch and nothing in CI invokes this

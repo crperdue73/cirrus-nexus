@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 18 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 21 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -98,7 +98,16 @@ badge against the draft file and the tag list, the Python floor, containerlab, F
 path and the license) and `tools/check_adding_a_lab_doc.py` (the grader contract in
 `docs/ADDING-A-LAB.md` — a shipped grader exports `grade` and `grade_all`, `grade()` returns exactly
 the result keys the doc names including the three-state `status`, and the loader's skip rules and
-grader lookup directories match `backend/main.py`)
+grader lookup directories match `backend/main.py`), `tools/check_deploy_sync.py` (the tree the running
+unit serves against this repo — every deployment-relevant file and all of `lab-definitions/`, so a fix
+that exists in the tree but was never installed fails loudly instead of passing as "shipped"),
+`tools/check_substrate_pin.py` (the substrate layer-chain digest the grader accepts — `assets/installed-image-id.txt`
+— against the image docker actually has loaded under `aegis/frr:latest`, hashed the same byte-for-byte
+way `install.sh` and `backend/main.py` hash it, so a rebuild that missed the install record is caught
+before a session starts and refuses to grade), `tools/check_switch_refusals.py` (the demo-02 irb0 and
+demo-03 VLAN switch paths under a fake `docker`: a stopped or absent switch is refused with `status:
+"refused"` while a running-but-wrong one is still a real verdict and a running-correct one still passes,
+so a regression that turns every non-pass into a refusal, or lets a dead switch be scored red, fails)
 — are written and verified but **not yet in the workflow**:
 this repo's automation token is refused on workflow paths (re-measured 2026-11-03, re-confirmed
 2026-11-05), so adding them takes

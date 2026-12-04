@@ -201,6 +201,9 @@ LOCAL_ONLY = [
     (CONTRIBUTING, "check_lab_instructions"), (CONTRIBUTING, "check_architecture_doc"),
     (CONTRIBUTING, "check_readme_badges"),
     (CONTRIBUTING, "check_adding_a_lab_doc"),
+    (CONTRIBUTING, "check_deploy_sync"),
+    (CONTRIBUTING, "check_substrate_pin"),
+    (CONTRIBUTING, "check_switch_refusals"),
     (SECURITY, "check_prerequisites"), (SECURITY, "check_install_narrative"),
     (SECURITY, "check_lab_assets"), (SECURITY, "check_api_doc"),
     (SECURITY, "check_api_exposure"),
@@ -211,6 +214,9 @@ LOCAL_ONLY = [
     (SECURITY, "check_grader_refusals"), (SECURITY, "check_lab_instructions"),
     (SECURITY, "check_architecture_doc"), (SECURITY, "check_readme_badges"),
     (SECURITY, "check_adding_a_lab_doc"),
+    (SECURITY, "check_deploy_sync"),
+    (SECURITY, "check_substrate_pin"),
+    (SECURITY, "check_switch_refusals"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").
