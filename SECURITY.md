@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 22 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 23 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -111,7 +111,11 @@ so a regression that turns every non-pass into a refusal, or lets a dead switch 
 `tools/check_ghost_reap_classification.py` (the ghost-reaper's per-session split: a session with no
 live container is DROPPED, one with some containers still up but a registry node gone is marked
 degraded with exactly the dead node(s) pruned, and a fully-live lab is left alone — the split
-`grade_config` relies on to refuse a half-dead lab as a system fault instead of scoring the student)
+`grade_config` relies on to refuse a half-dead lab as a system fault instead of scoring the student),
+`tools/check_ttyd_port_allocator.py` (the ttyd port allocator: a port held by a live ttyd process or
+claimed in a session's map is never reissued, the counter wraps to base past the top, and a full range
+refuses with an error naming it — the RUN 212 bug where a bare rolling counter handed out a socket two
+sessions then fought over)
 — are written and verified but **not yet in the workflow**:
 this repo's automation token is refused on workflow paths (re-measured 2026-11-03, re-confirmed
 2026-11-05), so adding them takes
