@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 26 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 27 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -128,6 +128,11 @@ and pops the session — the RUN 209 bug that reported a clean stop with contain
 digest, or a ttyd that fails to bind registers no session and calls destroy to reap the containers
 deploy_lab already created, a capability refusal is a 409 with no session, and a healthy start still
 registers — the 2026-10-01 bug where a failed start abandoned running containers with no session)
+`tools/check_topology_nodes.py` (the node set `deploy_lab` polls for: the shipped topologies and synthetic
+topologies all yield every declared node with no truncation, a missing file raises rather than returning
+a silent empty list, a node-less file yields `[]`, and every shipped topology's parsed nodes equal its
+`gradeable_nodes` — so a parser regression cannot let the deploy poll wait for fewer nodes than exist
+and pass a half-built lab as ready)
 — are written and verified but **not yet in the workflow**:
 this repo's automation token is refused on workflow paths (re-measured 2026-11-03, re-confirmed
 2026-11-05), so adding them takes

@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 26 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 27 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -44,6 +44,7 @@ python3 tools/check_ttyd_port_allocator.py    # 26. ttyd port allocator never re
 python3 tools/check_runtime_digest.py         # 27. runtime substrate digest: cites the pinned image, refuses foreign/ambiguous/unreadable — local only
 python3 tools/check_stop_refusal.py           # 28. a failed teardown refuses (500, session kept) instead of reporting "destroyed" — local only
 python3 tools/check_partial_deploy.py         # 29. a start that fails after deploy registers no session and reaps the partial deploy — local only
+python3 tools/check_topology_nodes.py         # 30. _parse_topology_nodes returns every declared node; a missing file raises; shipped topologies match gradeable_nodes — local only
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 
