@@ -210,6 +210,7 @@ LOCAL_ONLY = [
     (CONTRIBUTING, "check_stop_refusal"),
     (CONTRIBUTING, "check_partial_deploy"),
     (CONTRIBUTING, "check_topology_nodes"),
+    (CONTRIBUTING, "check_ttyd_liveness"),
     (SECURITY, "check_prerequisites"), (SECURITY, "check_install_narrative"),
     (SECURITY, "check_lab_assets"), (SECURITY, "check_api_doc"),
     (SECURITY, "check_api_exposure"),
@@ -229,6 +230,7 @@ LOCAL_ONLY = [
     (SECURITY, "check_stop_refusal"),
     (SECURITY, "check_partial_deploy"),
     (SECURITY, "check_topology_nodes"),
+    (SECURITY, "check_ttyd_liveness"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").
