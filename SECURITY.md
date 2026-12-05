@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 25 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 26 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -123,7 +123,11 @@ so a grade is never cited against an image the installer did not verify),
 `tools/check_stop_refusal.py` (the End-Lab teardown: a failed `containerlab destroy`, or a failed
 name-based `docker rm` when the lab definition is gone, returns HTTP 500 with the session still
 registered so End Lab stays retryable, and a successful stop is the only path that reports `destroyed`
-and pops the session — the RUN 209 bug that reported a clean stop with containers left running)
+and pops the session — the RUN 209 bug that reported a clean stop with containers left running),
+`tools/check_partial_deploy.py` (the start failure path: a deploy that raises partway, an unresolved
+digest, or a ttyd that fails to bind registers no session and calls destroy to reap the containers
+deploy_lab already created, a capability refusal is a 409 with no session, and a healthy start still
+registers — the 2026-10-01 bug where a failed start abandoned running containers with no session)
 — are written and verified but **not yet in the workflow**:
 this repo's automation token is refused on workflow paths (re-measured 2026-11-03, re-confirmed
 2026-11-05), so adding them takes

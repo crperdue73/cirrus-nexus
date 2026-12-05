@@ -208,6 +208,7 @@ LOCAL_ONLY = [
     (CONTRIBUTING, "check_ttyd_port_allocator"),
     (CONTRIBUTING, "check_runtime_digest"),
     (CONTRIBUTING, "check_stop_refusal"),
+    (CONTRIBUTING, "check_partial_deploy"),
     (SECURITY, "check_prerequisites"), (SECURITY, "check_install_narrative"),
     (SECURITY, "check_lab_assets"), (SECURITY, "check_api_doc"),
     (SECURITY, "check_api_exposure"),
@@ -225,6 +226,7 @@ LOCAL_ONLY = [
     (SECURITY, "check_ttyd_port_allocator"),
     (SECURITY, "check_runtime_digest"),
     (SECURITY, "check_stop_refusal"),
+    (SECURITY, "check_partial_deploy"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").
