@@ -92,7 +92,7 @@ class _FakePath:
 
 def _run_case(app, *, proc=None, raise_exc=None, config_body=CONFIG_BODY,
               config_raise=None, sent: dict | None = None):
-    """Run the fn once with patched subprocess.run + Path; return (stderr_text, sent_script)."""
+    """Run the fn once with patched subprocess.run + Path; return (stderr_text, sent_script, return_value)."""
     orig_run = app.subprocess.run
     orig_path = app.Path
 
@@ -104,23 +104,20 @@ def _run_case(app, *, proc=None, raise_exc=None, config_body=CONFIG_BODY,
             raise raise_exc
         return proc
 
-    class _P:
-        def __init__(self, *a, **k):
-            self._fp = _FakePath(config_body, config_raise)
-    # Path is called as Path(cfg_path) inside the fn; route to our fake.
     def _fake_path(*a, **k):
         return _FakePath(config_body, config_raise)
 
     app.subprocess.run = _fake_run
     app.Path = _fake_path
     buf = io.StringIO()
+    rv = None
     try:
         with redirect_stderr(buf):
-            app._apply_srlinux_startup_config("clab-x-sw1", "/tmp/whatever.txt")
+            rv = app._apply_srlinux_startup_config("clab-x-sw1", "/tmp/whatever.txt")
     finally:
         app.subprocess.run = orig_run
         app.Path = orig_path
-    return buf.getvalue()
+    return buf.getvalue(), rv
 
 
 def _is_applied(log: str) -> bool:
@@ -136,37 +133,41 @@ def main() -> int:
 
     try:
         # 1. clean output -> applied.
-        log = _run_case(app, proc=_FakeProc(stdout="commit complete\n", returncode=0))
+        log, rv = _run_case(app, proc=_FakeProc(stdout="commit complete\n", returncode=0))
         check("clean output -> APPLIED", _is_applied(log), "log=%r" % (log.strip(),))
+        check("clean output -> returns True", rv is True, "rv=%r" % (rv,))
 
         # 2. 'Parsing error' -> errors.
-        log = _run_case(app, proc=_FakeProc(stdout="Parsing error: bad token\n"))
+        log, rv = _run_case(app, proc=_FakeProc(stdout="Parsing error: bad token\n"))
         check("'Parsing error' -> ERRORS", _is_errors(log), "log=%r" % (log.strip(),))
+        check("'Parsing error' -> returns False", rv is False, "rv=%r" % (rv,))
 
         # 3. 'Failed' (capital) -> errors (case-insensitive).
-        log = _run_case(app, proc=_FakeProc(stdout="Failed to commit\n"))
+        log, rv = _run_case(app, proc=_FakeProc(stdout="Failed to commit\n"))
         check("'Failed' -> ERRORS (case-insensitive)", _is_errors(log), "log=%r" % (log.strip(),))
 
         # 4. 'failed' in stderr anywhere -> errors.
-        log = _run_case(app, proc=_FakeProc(stdout="ok\n", stderr="some step failed\n"))
+        log, rv = _run_case(app, proc=_FakeProc(stdout="ok\n", stderr="some step failed\n"))
         check("'failed' in stderr -> ERRORS", _is_errors(log), "log=%r" % (log.strip(),))
 
         # 5. unreadable config -> logged, no crash, no apply.
         sent = {}
-        log = _run_case(app, config_raise=OSError("no such file"), sent=sent)
+        log, rv = _run_case(app, config_raise=OSError("no such file"), sent=sent)
         ok = "unreadable" in log and "input" not in sent
         check("unreadable config -> logged, no apply", ok, "log=%r sent=%r" % (log.strip(), bool(sent)))
+        check("unreadable config -> returns False", rv is False, "rv=%r" % (rv,))
 
         # 6. Timeout -> logged, no crash.
-        log = _run_case(app, raise_exc=subprocess.TimeoutExpired("sr_cli", 120))
+        log, rv = _run_case(app, raise_exc=subprocess.TimeoutExpired("sr_cli", 120))
         check("timeout -> logged, no crash", "timed out" in log, "log=%r" % (log.strip(),))
+        check("timeout -> returns False", rv is False, "rv=%r" % (rv,))
 
         # 7. comment-only config (comments + scaffold only) -> returns without applying
         #    (no sr_cli call). A proc is supplied so a regression that keeps the
         #    scaffold runs cleanly instead of crashing; the assertion is that no
         #    subprocess was invoked at all.
         sent = {}
-        log = _run_case(app, proc=_FakeProc(stdout="commit complete\n"),
+        log, rv = _run_case(app, proc=_FakeProc(stdout="commit complete\n"),
                         config_body="# only comments\n\nenter candidate\ncommit now\n", sent=sent)
         check("comment-only config -> no apply", "input" not in sent and log.strip() == "",
               "log=%r sent=%r" % (log.strip(), bool(sent)))
@@ -177,7 +178,7 @@ def main() -> int:
                 "set / interface ethernet-1/1 admin-state enable\n"
                 "commit now\n"
                 "commit\n")
-        _run_case(app, proc=_FakeProc(stdout="commit complete\n"), config_body=body, sent=sent)
+        _log, rv8 = _run_case(app, proc=_FakeProc(stdout="commit complete\n"), config_body=body, sent=sent)
         script = sent.get("input") or ""
         lines = [ln for ln in script.splitlines() if ln.strip()]
         ok = (lines.count("enter candidate") == 1
@@ -188,9 +189,10 @@ def main() -> int:
         check("own candidate/commit stripped, outer driven once", ok, "script=%r" % (script,))
 
         # 9. non-zero rc with clean output does NOT force errors (string is the signal).
-        log = _run_case(app, proc=_FakeProc(stdout="commit complete\n", returncode=1))
+        log, rv = _run_case(app, proc=_FakeProc(stdout="commit complete\n", returncode=1))
         check("non-zero rc + clean output -> APPLIED (string is signal)",
               _is_applied(log), "log=%r" % (log.strip(),))
+        check("non-zero rc + clean output -> returns True", rv is True, "rv=%r" % (rv,))
     finally:
         pass
 

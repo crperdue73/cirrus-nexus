@@ -1429,8 +1429,14 @@ def _capability_refusal(lab: LabDef) -> str | None:
             "Redeploy on a substrate built with those daemons enabled.")
 
 
-def _apply_srlinux_startup_config(container_name: str, cfg_path: Path) -> None:
+def _apply_srlinux_startup_config(container_name: str, cfg_path: Path) -> bool:
     """Load a Nokia SR Linux startup-config via sr_cli. Best-effort, logged.
+
+    Returns True when the config applied cleanly (or there was nothing to
+    apply — an empty/comment-only file), and False when it did NOT: unreadable
+    file, sr_cli timeout, or a parse/commit error reported in the output.
+    `deploy_lab` uses this to mark a session degraded instead of advertising a
+    clean "running" lab whose switch is actually dead.
 
     WHY THIS EXISTS (measured 2026-11-19 on dept-dragon-tech):
     containerlab applies an SR Linux `startup-config` by running
@@ -1467,7 +1473,7 @@ def _apply_srlinux_startup_config(container_name: str, cfg_path: Path) -> None:
         body = Path(cfg_path).read_text()
     except OSError as exc:
         print(f"[srlinux] startup-config unreadable for {container_name}: {exc}", file=sys.stderr)
-        return
+        return False
 
     # Drop lines that only make sense when the file is pasted into a session
     # whole; we drive candidate mode ourselves.
@@ -1481,7 +1487,7 @@ def _apply_srlinux_startup_config(container_name: str, cfg_path: Path) -> None:
         kept.append(line)
 
     if not kept:
-        return
+        return True  # nothing to apply is a clean outcome, not a failure
 
     script = "enter candidate\n" + "\n".join(kept) + "\ncommit now\n"
     try:
@@ -1491,15 +1497,17 @@ def _apply_srlinux_startup_config(container_name: str, cfg_path: Path) -> None:
         )
     except subprocess.TimeoutExpired:
         print(f"[srlinux] startup-config timed out for {container_name}", file=sys.stderr)
-        return
+        return False
 
     # `sr_cli` reports apply errors on stdout while still exiting 0, so the
     # exit code alone cannot be trusted. Look for the parser's signature.
     combined = (result.stdout or "") + (result.stderr or "")
     if "Parsing error" in combined or "failed" in combined.lower():
         print(f"[srlinux] startup-config errors on {container_name}: {combined.strip()[:600]}", file=sys.stderr)
+        return False
     else:
         print(f"[srlinux] applied startup-config on {container_name} via sr_cli (uid 1002)", file=sys.stderr)
+        return True
 
 
 def deploy_lab(lab: LabDef, session_id: str) -> dict:
@@ -1573,6 +1581,7 @@ def deploy_lab(lab: LabDef, session_id: str) -> dict:
     # so the apply fails silently while deploy still reports success. See
     # _apply_srlinux_startup_config for the full measurement.
     startup_configs = _startup_config_paths(lab.topology_file)
+    failed_startup_configs: list[str] = []
     for node_name, cfg_rel in startup_configs.items():
         container_name = containers.get(node_name)
         if not container_name:
@@ -1592,12 +1601,18 @@ def deploy_lab(lab: LabDef, session_id: str) -> dict:
         if "srlinux" not in str(labels.get("clab-node-kind", "")):
             continue
         cfg_path = (LABS_DIR / Path(lab.topology_file).parent / cfg_rel).resolve()
-        _apply_srlinux_startup_config(container_name, cfg_path)
+        if not _apply_srlinux_startup_config(container_name, cfg_path):
+            # The switch config did NOT apply cleanly. The container is still up
+            # and will be advertised, but its front-panel ports are admin-down /
+            # no irb0, so a lab graded against it comes back red for reasons that
+            # are not the student's. Surface it: the caller marks the session
+            # degraded with this node named instead of a clean "running".
+            failed_startup_configs.append(node_name)
 
     # Ownership is stamped at CREATION time by _prepare_topology (docker
     # labels are immutable after creation on this daemon), so nothing to do
     # here. reconcile_sessions reads the label to decide what is ours.
-    return containers
+    return containers, failed_startup_configs
 
 
 def resolve_runtime_digest(containers: dict) -> str:
@@ -2103,7 +2118,7 @@ def start_lab(lab_id: str, student_name: str = "Student", request: Request = Non
     try:
         _start_state["attempted"] = True
         with _DEPLOY_LOCK:
-            containers = deploy_lab(lab, session_id)
+            containers, failed_startup_configs = deploy_lab(lab, session_id)
 
         # Step 5 — pin the real substrate. Resolve OFF THE RUNNING CONTAINERS.
         runtime_digest = resolve_runtime_digest(containers)
@@ -2127,11 +2142,17 @@ def start_lab(lab_id: str, student_name: str = "Student", request: Request = Non
 
         # RUN 174 (decision #6): session registration takes the same lock as teardown, so a
         # stop cannot pop a session while it is being registered.
+        # A switch whose startup-config did not apply boots with its front-panel
+        # ports admin-down and no irb0. The containers are up, but grading against
+        # that switch is red for reasons the student did not cause. Do not sell it
+        # as a clean "running" lab: register degraded with the failed switch(es)
+        # named, the same shape reconcile_sessions uses for lost nodes.
+        start_status = "degraded" if failed_startup_configs else "running"
         with _DEPLOY_LOCK:
             SESSIONS[session_id] = {
                 "lab_id": lab_id,
                 "student_name": student_name,
-                "status": "running",
+                "status": start_status,
                 "created_at": time.time(),
                 "nodes": containers,
                 "ttyd_ports": ttyd_ports,
@@ -2143,15 +2164,26 @@ def start_lab(lab_id: str, student_name: str = "Student", request: Request = Non
                 "ttyd": ttyd_info,
                 "runtime_digest": runtime_digest,
             }
+            if failed_startup_configs:
+                SESSIONS[session_id]["degraded_nodes"] = sorted(failed_startup_configs)
 
+        if failed_startup_configs:
+            msg = (
+                f"Lab '{lab.name}' started, but the switch startup-config failed to "
+                f"apply on: {', '.join(sorted(failed_startup_configs))}. Its ports "
+                "may be down; stop (then Start Lab) and reconfigure before grading."
+            )
+        else:
+            msg = f"Lab '{lab.name}' is ready! Open the terminal below to start."
         return {
             "session_id": session_id,
             "lab": lab,
             "nodes": containers,
             "ttyd": _rewrite_ttyd_urls(_ttyd_entries_live(ttyd_info), request),
             "runtime_digest": runtime_digest,
-            "status": "running",
-            "message": f"Lab '{lab.name}' is ready! Open the terminal below to start.",
+            "status": start_status,
+            "degraded_nodes": sorted(failed_startup_configs) if failed_startup_configs else [],
+            "message": msg,
         }
     except CapabilityRefusal as e:
         _teardown_failed_start(lab, session_id, _start_state)

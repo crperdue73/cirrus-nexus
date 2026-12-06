@@ -214,6 +214,8 @@ LOCAL_ONLY = [
     (CONTRIBUTING, "check_capability_refusal"),
     (CONTRIBUTING, "check_substrate_daemons"),
     (CONTRIBUTING, "check_srlinux_startup_apply"),
+    (CONTRIBUTING, "check_deploy_collects_cfg_failures"),
+    (CONTRIBUTING, "check_start_degraded_config"),
     (SECURITY, "check_prerequisites"), (SECURITY, "check_install_narrative"),
     (SECURITY, "check_lab_assets"), (SECURITY, "check_api_doc"),
     (SECURITY, "check_api_exposure"),
@@ -237,6 +239,8 @@ LOCAL_ONLY = [
     (SECURITY, "check_capability_refusal"),
     (SECURITY, "check_substrate_daemons"),
     (SECURITY, "check_srlinux_startup_apply"),
+    (SECURITY, "check_deploy_collects_cfg_failures"),
+    (SECURITY, "check_start_degraded_config"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").

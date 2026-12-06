@@ -95,7 +95,7 @@ def run_case(main, *, deploy_raises=False, digest_empty=False, ttyd_raises=False
                 "ContainerLab deploy did not bring up all nodes within 60s; "
                 "missing or not-running: ['sw2']"
             )
-        return {"r1": "clab-x-r1-" + sid, "sw2": "clab-x-sw2-" + sid}
+        return {"r1": "clab-x-r1-" + sid, "sw2": "clab-x-sw2-" + sid}, []
 
     main.deploy_lab = fake_deploy
 
