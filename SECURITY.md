@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 28 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 29 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -137,6 +137,11 @@ and pass a half-built lab as ready)
 provably ended is dropped so a dead terminal is never advertised, but an entry that cannot be judged —
 an unknown port or a non-dict value — is left alone, so a reachable terminal is never hidden; the
 precision pair behind the RUN 66 dead-terminal report)
+`tools/check_capability_refusal.py` (the FRR-daemon gate at deploy time: a lab requiring a daemon the
+substrate does not enable, or whose capability cannot be read at all, is refused with a reason — never
+deployed blind — while a lab whose daemons are all present is never refused and a lab that requires
+nothing is a no-op; the fail-open/fail-closed precision pair behind the 2026-09-20 lab-04 vs `bgpd=no`
+red-grades)
 — are written and verified but **not yet in the workflow**:
 this repo's automation token is refused on workflow paths (re-measured 2026-11-03, re-confirmed
 2026-11-05), so adding them takes
