@@ -495,7 +495,7 @@ platform for its two shipped labs; it is not a finished product. What that means
 | [`docs/RELEASE-NOTES-v0.1.0-draft.md`](docs/RELEASE-NOTES-v0.1.0-draft.md) | release notes for `v0.1.0` — **historical draft**; the tag exists, its GitHub Release was never published (see `v0.2.0`) |
 | [`CONFERENCE.md`](CONFERENCE.md) | booth-operator cheat sheet (install, ports, troubleshooting, reset) — **draft / not maintained**; install & lab-catalog sections corrected to this tree |
 | [`HANDOFF-2026-09-22.md`](HANDOFF-2026-09-22.md) | dated handoff note from a 2026-09-22 demo drive — **historical / not maintained**; counts and lab names in it describe a wider tree than this release (see the banner in the file) |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the ground rules, and the checks to run before pushing (four run in CI, 29 are claim checkers run by hand) |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the ground rules, and the checks to run before pushing (four run in CI, 30 are claim checkers run by hand) |
 | [`SECURITY.md`](SECURITY.md) | how to report a vulnerability privately, the threat model (unauthenticated by design), what's in scope, and the automated checks that exist (four in CI, ten by hand, and no more) |
 | [`CHANGELOG.md`](CHANGELOG.md) | what changed, newest first |
 | [`10-archive/topology-audit-2026-06-09.md`](10-archive/topology-audit-2026-06-09.md) | dated 2026-06-09 topology audit — **historical**, describes a pre-release layout (see `docs/OPERATIONS.md` → Archive). Renamed from `SUMMARY-for-Dad.md` on 2026-10-30 |
@@ -634,7 +634,12 @@ the RUN 66 dead-terminal report), and `tools/check_capability_refusal.py` for th
 deploy time (a lab that requires a daemon the substrate does not enable — or whose capability cannot be
 read at all — is refused with a reason, while a lab whose daemons are all present is never refused, and
 a lab that requires nothing is a no-op; the fail-open/fail-closed precision pair behind the 2026-09-20
-lab-04-vs-`bgpd=no` red-grades) is written, applies cleanly
+lab-04-vs-`bgpd=no` red-grades), and `tools/check_substrate_daemons.py` for the READ side of that gate
+(`_substrate_daemons` parses `/etc/frr/daemons` from a throwaway container: `yes`→True and `no`→False,
+comments, blank lines and `<name>_options` lines are not daemons, a docker error or a file with no daemon
+lines yields `None` ("unknown", never an empty `{}` that would read as "enables nothing"), and the
+watchfrr core zebra/staticd/mgmtd are forced on so a minimal file cannot under-report capability — the
+read path the capability gate trusts) is written, applies cleanly
 to `main`, and is not pushed, because
 this repo's automation token is refused on workflow paths, so it needs a human with `workflow` scope
 (re-measured 2026-11-05; as of that date the token cannot push the patch and nothing in CI invokes this

@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 29 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 30 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -47,6 +47,7 @@ python3 tools/check_partial_deploy.py         # 29. a start that fails after dep
 python3 tools/check_topology_nodes.py         # 30. _parse_topology_nodes returns every declared node; a missing file raises; shipped topologies match gradeable_nodes — local only
 python3 tools/check_ttyd_liveness.py          # 31. a provably-dead ttyd is dropped from the advertised map; an unknown/judgement-free entry is kept — local only
 python3 tools/check_capability_refusal.py     # 32. the FRR-daemon gate refuses a lab on a substrate missing a required daemon or with unknown capability, and never refuses a sufficient one — local only
+python3 tools/check_substrate_daemons.py      # 33. _substrate_daemons parses /etc/frr/daemons honestly: yes->True/no->False, comments and _options skipped, docker error/no-daemons -> None (never {}), implicit zebra/staticd/mgmtd forced on — local only
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 
