@@ -213,6 +213,7 @@ LOCAL_ONLY = [
     (CONTRIBUTING, "check_ttyd_liveness"),
     (CONTRIBUTING, "check_capability_refusal"),
     (CONTRIBUTING, "check_substrate_daemons"),
+    (CONTRIBUTING, "check_srlinux_startup_apply"),
     (SECURITY, "check_prerequisites"), (SECURITY, "check_install_narrative"),
     (SECURITY, "check_lab_assets"), (SECURITY, "check_api_doc"),
     (SECURITY, "check_api_exposure"),
@@ -235,6 +236,7 @@ LOCAL_ONLY = [
     (SECURITY, "check_ttyd_liveness"),
     (SECURITY, "check_capability_refusal"),
     (SECURITY, "check_substrate_daemons"),
+    (SECURITY, "check_srlinux_startup_apply"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").

@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 30 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 31 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -147,6 +147,11 @@ red-grades)
 are not daemons, a docker error or a daemon-less file yields `None` (never `{}`), and zebra/staticd/mgmtd
 are forced on so a minimal file can't under-report capability — so the capability gate is reading an
 honest map)
+`tools/check_srlinux_startup_apply.py` (the SR Linux startup-config apply: `_apply_srlinux_startup_config`
+re-applies the config via `sr_cli` because containerlab's apply fails silently on this host, and `sr_cli`
+exits 0 even on error — so the string heuristic is the only dead-switch signal; the checker pins that an
+apply error is never called "applied", a clean commit is never flagged, the config's own candidate/commit
+lines are stripped, and success logs to stderr not stdout)
 — are written and verified but **not yet in the workflow**:
 this repo's automation token is refused on workflow paths (re-measured 2026-11-03, re-confirmed
 2026-11-05), so adding them takes

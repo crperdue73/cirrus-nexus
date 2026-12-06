@@ -1499,7 +1499,7 @@ def _apply_srlinux_startup_config(container_name: str, cfg_path: Path) -> None:
     if "Parsing error" in combined or "failed" in combined.lower():
         print(f"[srlinux] startup-config errors on {container_name}: {combined.strip()[:600]}", file=sys.stderr)
     else:
-        print(f"[srlinux] applied startup-config on {container_name} via sr_cli (uid 1002)")
+        print(f"[srlinux] applied startup-config on {container_name} via sr_cli (uid 1002)", file=sys.stderr)
 
 
 def deploy_lab(lab: LabDef, session_id: str) -> dict:
