@@ -503,6 +503,13 @@ async function loadLiveSessions() {
                   escapeHtml(String(s.runtime_digest_live || '(unreadable)').slice(0, 24)) +
                   '; grades will refuse; end and restart the lab</div>'
                 : '') +
+            (s.status === 'degraded'
+                ? '<div style="font-size:11px;color:var(--warn,#e0a000);">\u26a0\ufe0f started DEGRADED \u2014 ' +
+                  ((s.degraded_nodes && s.degraded_nodes.length)
+                      ? 'startup-config failed on: ' + escapeHtml(s.degraded_nodes.join(', '))
+                      : 'a node did not configure cleanly') +
+                  '; that node will grade wrong for reasons you did not cause. End and start the lab again.</div>'
+                : '') +
             '</div>' +
             '<div style="display:flex;gap:8px;white-space:nowrap;">' + reconnectBtn +
             '<button class="btn btn-danger" style="padding:4px 12px;font-size:12px;white-space:nowrap;" ' +

@@ -241,6 +241,7 @@ LOCAL_ONLY = [
     (SECURITY, "check_srlinux_startup_apply"),
     (SECURITY, "check_deploy_collects_cfg_failures"),
     (SECURITY, "check_start_degraded_config"),
+    (SECURITY, "check_session_degraded_serialized"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").

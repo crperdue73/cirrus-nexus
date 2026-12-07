@@ -2234,6 +2234,11 @@ def list_sessions(request: Request = None):
             "substrate_image": (_lab.substrate_image if _lab else ""),
             "student_name": s.get("student_name", ""),
             "status": s.get("status", ""),
+            # Status is a verdict, and "degraded" is only honest if it says WHAT degraded. The
+            # backend registered degraded_nodes on the session (run 0408c6a) but never serialized
+            # them, so the panel a human reads got status="degraded" and no part to blame -- it
+            # could show a warning colour but not the node names. Emit them here (and in get).
+            "degraded_nodes": list(s.get("degraded_nodes") or []),
             "created_at": s.get("created_at", 0),
             "nodes": list(s.get("nodes", {}).keys()),
             # node -> ttyd {url,...}. Included so a page reload can offer a student
@@ -2267,6 +2272,9 @@ def get_session(session_id: str):
         "lab_id": session["lab_id"],
         "student_name": session["student_name"],
         "status": session["status"],
+        # Same contract as list_sessions: a degraded verdict names its degraded nodes so the reader
+        # can say which node's startup-config failed to apply, not just "something is wrong".
+        "degraded_nodes": list(session.get("degraded_nodes") or []),
         "created_at": session["created_at"],
         "nodes": list(session["nodes"].keys()),
         "runtime_digest": session.get("runtime_digest", ""),

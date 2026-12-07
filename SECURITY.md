@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 33 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 34 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -159,6 +159,9 @@ never named because the loop skips it before applying)
 failed switches in `degraded_nodes` and a reconfigure hint, instead of a clean `running` lab whose
 switch boots with its ports down; the session is still registered and not torn down — a failed config
 is not a failed start)
+`tools/check_session_degraded_serialized.py` (the read side of that record: `GET /api/sessions` and
+`GET /api/sessions/{id}` carry `degraded_nodes` alongside `status`, so the live-sessions panel can name
+the misconfigured switch instead of only colouring the row; a clean session carries an empty list)
 — are written and verified but **not yet in the workflow**:
 this repo's automation token is refused on workflow paths (re-measured 2026-11-03, re-confirmed
 2026-11-05), so adding them takes

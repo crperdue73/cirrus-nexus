@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 33 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 34 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -51,6 +51,7 @@ python3 tools/check_substrate_daemons.py      # 33. _substrate_daemons parses /e
 python3 tools/check_srlinux_startup_apply.py  # 34. _apply_srlinux_startup_config classifies apply success/error correctly despite exit 0 (Parsing error/failed -> errors), strips the config's own candidate/commit, logs to stderr, returns bool — local only
 python3 tools/check_deploy_collects_cfg_failures.py  # 35. deploy_lab collects exactly the nodes whose startup-config apply returned False into failed_startup_configs (non-srlinux nodes never named) — local only
 python3 tools/check_start_degraded_config.py  # 36. a start whose switch startup-config failed registers status=degraded with degraded_nodes named (not clean running), still registered, destroy not called — local only
+python3 tools/check_session_degraded_serialized.py  # 37. GET /api/sessions and GET /api/sessions/{id} carry degraded_nodes alongside status so the panel can name the failed switch; a clean session carries an empty list — local only
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 
