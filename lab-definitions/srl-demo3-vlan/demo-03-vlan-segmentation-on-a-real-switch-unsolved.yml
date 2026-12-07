@@ -1,0 +1,88 @@
+metadata:
+  course: CI-DEMO
+  id: demo-03-vlan-segmentation-on-a-real-switch-unsolved
+  validates_switch_authenticity: true
+  name: "Demo 3 (UNSOLVED) — VLAN Segmentation on a Real Switch (SR Linux) 🖥️🔀🖥️🖥️🔀🖥️"
+  description: >
+    Four computers on ONE real Nokia SR Linux switch, all in the SAME IP subnet
+    (10.0.0.0/24) but split across two VLANs. Ports e1-1/e1-2 are VLAN 10; ports e1-3/e1-4
+    are VLAN 20. Your job is to address all four hosts and prove the segmentation holds.
+    pc-a and pc-b (VLAN 10) must reach each other; pc-c and pc-d (VLAN 20) must reach each
+    other; and — the whole point — a host in VLAN 10 must NOT be able to reach a host in
+    VLAN 20 even though they share a subnet and a switchport-less path. On a flat network
+    every host would reach every other; the VLANs are what stop it. Teaches VLANs,
+    bridge-domains, access ports, and why L2 segmentation blocks traffic a flat L2 would carry.
+  difficulty: Beginner
+  duration_min: 30
+  gradeable_nodes:
+  - pc-a
+  - pc-b
+  - pc-c
+  - pc-d
+  - sw1
+  grader: grader_demo_03
+  instructions:
+  - Click into the terminal for PC-A (VLAN 10)
+  - 'Assign an IP: ip addr add 10.0.0.1/24 dev eth1'
+  - 'Bring the interface up: ip link set eth1 up'
+  - Click into the terminal for PC-B (VLAN 10)
+  - 'Assign an IP: ip addr add 10.0.0.2/24 dev eth1'
+  - 'Bring the interface up: ip link set eth1 up'
+  - Click into the terminal for PC-C (VLAN 20)
+  - 'Assign an IP: ip addr add 10.0.0.3/24 dev eth1'
+  - 'Bring the interface up: ip link set eth1 up'
+  - Click into the terminal for PC-D (VLAN 20)
+  - 'Assign an IP: ip addr add 10.0.0.4/24 dev eth1'
+  - 'Bring the interface up: ip link set eth1 up'
+  - The switch (SR Linux) is a REAL switch; VLAN 10 (ports e1-1,e1-2) and VLAN 20 (ports e1-3,e1-4) are applied by the switch's own start-up commit. If that commit is rejected (Unacceptable syslog configuration / log_mgr), the VLANs never come up — that is a host condition, not your config. See "The switch's start-up commit" in the guide.
+  - 'From PC-A: ping 10.0.0.2 (PC-B, same VLAN — MUST reply). Then ping 10.0.0.3 (PC-C, SAME subnet but OTHER VLAN — must NOT reply; silence is the proof the VLANs are isolated. On a flat switch this ping would succeed.)'
+  - 'From PC-C: ping 10.0.0.4 (PC-D, same VLAN — MUST reply) and ping 10.0.0.1 (PC-A, same subnet / other VLAN — must NOT reply).'
+  - 'Optional: on the switch, sr_cli ''show network-instance vlan10 bridge-table mac-table all'' — each VLAN learns only its own MACs.'
+  competencies:
+  - VLANs and bridge-domains on a real switch
+  - Access-port VLAN assignment
+  - L2 segmentation (isolation between VLANs sharing a subnet)
+  - IP addressing within a subnet
+  - Ping verification (positive within VLAN, negative across VLANs)
+  prerequisites: []
+name: aegis-demo-03-vlan
+topology:
+  nodes:
+    pc-a:
+      kind: linux
+      image: alpine:latest
+      exec:
+      - ip link set eth1 up
+    pc-b:
+      kind: linux
+      image: alpine:latest
+      exec:
+      - ip link set eth1 up
+    pc-c:
+      kind: linux
+      image: alpine:latest
+      exec:
+      - ip link set eth1 up
+    pc-d:
+      kind: linux
+      image: alpine:latest
+      exec:
+      - ip link set eth1 up
+    sw1:
+      kind: nokia_srlinux
+      image: aegis/srlinux:latest
+      type: ixr-d2l
+      startup-config: assets/sw1.cfg
+  links:
+  - endpoints:
+    - pc-a:eth1
+    - sw1:e1-1
+  - endpoints:
+    - pc-b:eth1
+    - sw1:e1-2
+  - endpoints:
+    - pc-c:eth1
+    - sw1:e1-3
+  - endpoints:
+    - pc-d:eth1
+    - sw1:e1-4
