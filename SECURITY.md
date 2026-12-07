@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 35 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 36 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -166,6 +166,9 @@ the misconfigured switch instead of only colouring the row; a clean session carr
 `missing_guide` list of `GET /api/labs`, and `POST /api/labs/reload` reports "reloaded with warnings"
 when one is missing and a clean "reloaded" when every served lab has a guide — the stderr warning the
 unit cannot surface, made visible to an operator)
+`tools/check_demo_three_guide_served.py` (demo-03's guide file resolves to a real file and
+`GET /api/labs/{demo-03}/guide` serves non-empty markdown instead of a 404, while a lab that genuinely
+has no guide still 404s — the guide the recovered .md brings back)
 — are written and verified but **not yet in the workflow**:
 this repo's automation token is refused on workflow paths (re-measured 2026-11-03, re-confirmed
 2026-11-05), so adding them takes

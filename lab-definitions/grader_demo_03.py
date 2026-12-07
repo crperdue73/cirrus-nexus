@@ -1,0 +1,313 @@
+"""
+AEGIS — DEMO Lab 03 Grader (REAL SWITCH): VLAN Segmentation on a Nokia SR Linux Switch
+Lab: Demo 3 — VLAN Segmentation on a Real Switch (SR Linux) 🖥️🔀🖥️🖥️🔀🖥️
+
+Pass condition:
+  - all four hosts addressed in 10.0.0.0/24 (pc-a .1, pc-b .2, pc-c .3, pc-d .4);
+    pc-a and pc-b are VLAN 10, pc-c and pc-d are VLAN 20 (enforced by the switch commit).
+  - pc-a can ping pc-b and pc-c can ping pc-d (intra-VLAN reachability).
+  - Cross-VLAN traffic is BLOCKED: pc-a cannot reach pc-c, and pc-c cannot reach pc-a.
+  - sw1 is a REAL SR Linux switch carrying bridge-domain vlan10 and vlan20.
+
+Design rules (inherited from the hardened demo-01 grader):
+  - NO fallback grading. If a check cannot run, it REFUSES (status="refused"), and a
+    refusal is never a verdict about the student's configuration.
+  - A MISSING link (eth1 gone because a peer/switch stopped) is a refusal, not "wrong config".
+  - Prefix length MATTERS: a wrong mask must not be credited.
+  - The switch check reads identity from the containerlab kind label AND from sr_cli, so a
+    Linux-PC fake cannot pass.
+
+Grading model (per node):
+  pc-a : 10.0.0.1/24 up AND can ping pc-b (10.0.0.2) AND CANNOT ping pc-c (10.0.0.3)
+  pc-b : 10.0.0.2/24 up
+  pc-c : 10.0.0.3/24 up AND can ping pc-d (10.0.0.4) AND CANNOT ping pc-a (10.0.0.1)
+  pc-d : 10.0.0.4/24 up
+  sw1  : REAL SR Linux switch with network-instance vlan10 and vlan20 both enabled
+
+All four hosts sit in the SAME subnet (10.0.0.0/24) so the cross-VLAN 'must not reach'
+check is real: on a flat switch pc-a would ping pc-c; only VLAN segmentation blocks it.
+"""
+
+import json
+import subprocess
+
+
+EXPECTED = {
+    "pc-a": {"ip": "10.0.0.1", "dev": "eth1"},
+    "pc-b": {"ip": "10.0.0.2", "dev": "eth1"},
+    "pc-c": {"ip": "10.0.0.3", "dev": "eth1"},
+    "pc-d": {"ip": "10.0.0.4", "dev": "eth1"},
+}
+
+# node -> (positive ping targets, negative ping targets)
+PINGS = {
+    "pc-a": {"must_reach": ["10.0.0.2"], "must_not_reach": ["10.0.0.3"]},
+    "pc-c": {"must_reach": ["10.0.0.4"], "must_not_reach": ["10.0.0.1"]},
+}
+
+SWITCH_VLAN_NETS = ["vlan10", "vlan20"]
+
+ADVICE = (" Re-checking will NOT rebuild the link: restart the lab (End Lab, then Start Lab) "
+          "and reconfigure.")
+
+
+def _exec(container, cmd, timeout=20):
+    try:
+        r = subprocess.run(
+            ["docker", "exec", container, "sh", "-c", cmd],
+            capture_output=True, text=True, timeout=timeout,
+        )
+        return r.returncode, r.stdout.strip(), r.stderr.strip()
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout"
+    except FileNotFoundError:
+        return 127, "", "docker not available"
+
+
+def _iface_missing(container, dev):
+    rc, out, err = _exec(container, f"ip link show {dev} 2>&1 || true")
+    blob = f"{out} {err}".lower()
+    if "does not exist" in blob or "can't find device" in blob or "cannot find device" in blob:
+        return True
+    return rc != 0 or not out
+
+
+def _refuse_missing_link(node, detail):
+    return {
+        "passed": False, "score": 0, "status": "refused",
+        "feedback": [f"\u26a0\ufe0f {node}: {detail}"],
+        "competencies": [],
+    }
+
+
+def _node_ip_ok(container, ip, dev, prefixlen=24):
+    if _iface_missing(container, dev):
+        return None, (f"{dev} does not exist on this node \u2014 its link is gone (a switch or "
+                      f"peer was stopped, or the lab was torn down). Nothing can be read from "
+                      f"it, so this is not a verdict about your configuration." + ADVICE)
+    want = f"{ip}/{prefixlen}"
+    rc, out, err = _exec(container, f"ip -j addr show {dev} 2>/dev/null || true")
+    if rc == 0 and out and out.lstrip().startswith(("[", "{")):
+        try:
+            data = json.loads(out)
+        except json.JSONDecodeError:
+            data = None
+        if data is not None:
+            for iface in data:
+                for addr in iface.get("addr_info", []):
+                    if addr.get("local") == ip:
+                        got = addr.get("prefixlen")
+                        if got == prefixlen:
+                            return True, f"{dev} has {want}"
+                        return False, f"{dev} has {ip}/{got}, expected {want}"
+            return False, f"{ip} not found on {dev}"
+
+    rc, out, err = _exec(container, f"ip addr show {dev} 2>&1 || true")
+    if rc != 0 or not out:
+        return False, f"could not read {dev} on {container}: {err or 'no output'}"
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] in ("inet", "inet6"):
+            spec = parts[1]
+            if spec == want:
+                return True, f"{dev} has {want}"
+            if spec.split("/")[0] == ip:
+                return False, f"{dev} has {spec}, expected {want}"
+    return False, f"{ip} not found on {dev}"
+
+
+def _ping_from(container, target):
+    rc, out, err = _exec(container, f"ping -c 2 -W 2 {target}")
+    return rc == 0, (out or err)
+
+
+def _container_kind(container):
+    try:
+        r = subprocess.run(
+            ["docker", "inspect", "-f", '{{ index .Config.Labels "clab-node-kind" }}', container],
+            capture_output=True, text=True, timeout=15,
+        )
+        return (r.stdout or "").strip()
+    except Exception:
+        return ""
+
+
+def _switch_not_examinable(container):
+    rc, out, err = _exec(container, "true")
+    blob = f"{out} {err}".lower()
+    if rc == 0:
+        return False
+    for phrase in ("is not running", "no such container", "container not found",
+                   "cannot exec", "is restarting", "is paused", "is dead"):
+        if phrase in blob:
+            return True
+    return True
+
+
+def _refuse_switch_unreadable(node, detail):
+    return {
+        "passed": False, "score": 0, "status": "refused",
+        "feedback": [
+            f"\u26a0\ufe0f {node}: the switch is not running, so it could not be examined "
+            f"({detail}). This is not a verdict about your configuration \u2014 a stopped "
+            f"switch accepts no commands and cannot be reconfigured back to life. "
+            f"Restart the lab (End Lab, then Start Lab) and reconfigure."
+        ],
+        "competencies": [],
+    }
+
+
+def _srl_vlans_ok(container):
+    """True if `container` is a REAL SR Linux switch with both VLAN network-instances enabled.
+    ok is None when the switch could not be examined at all."""
+    kind = _container_kind(container)
+    if kind != "nokia_srlinux":
+        if _switch_not_examinable(container):
+            return None, "the container for this switch does not exist or is not running"
+        return False, f"not a real SR Linux switch (clab-node-kind={kind or 'absent'})"
+    rc, out, err = _exec(container, "sr_cli 'show network-instance summary' 2>&1")
+    if rc == 127:
+        return False, "sr_cli not available \u2014 node is not an SR Linux switch"
+    if not out:
+        if _switch_not_examinable(container):
+            return None, (err or "no output from sr_cli").strip()
+        return False, f"no output from sr_cli: {err}"
+    if "sr_cli: not found" in out or "command not found" in out:
+        return False, "sr_cli not available \u2014 node is not an SR Linux switch"
+    missing = [v for v in SWITCH_VLAN_NETS if v not in out]
+    if missing:
+        return False, f"missing network-instance(s): {', '.join(missing)}"
+    return True, "SR Linux switch carries bridge-domains vlan10 and vlan20"
+
+
+def grade(session, node):
+    nodes = session.get("nodes", {})
+    container = nodes.get(node)
+
+    if not container:
+        return {
+            "passed": False, "score": 0,
+            "feedback": [f"\u274c Node '{node}' not found in session."],
+            "competencies": [],
+        }
+
+    if node == "sw1":
+        ok, detail = _srl_vlans_ok(container)
+        if ok is None:
+            return _refuse_switch_unreadable(node, detail)
+        return {
+            "passed": ok,
+            "score": 1.0 if ok else 0.0,
+            "feedback": [
+                f"\u2705 {node}: real SR Linux switch, {detail}" if ok
+                else f"\u274c {node}: expected real switch with vlan10 + vlan20 \u2014 {detail}"
+            ],
+            "competencies": ["VLANs / bridge-domains on a real switch"],
+        }
+
+    spec = EXPECTED.get(node)
+    if not spec:
+        return {
+            "passed": False, "score": 0,
+            "feedback": [f"\u274c Unknown node '{node}' for this lab."],
+            "competencies": [],
+        }
+
+    feedback = []
+    score = 0.0
+    ok, detail = _node_ip_ok(container, spec["ip"], spec["dev"])
+    if ok is None:
+        return _refuse_missing_link(node, detail)
+
+    if ok:
+        feedback.append(f"\u2705 {node}: {detail}")
+        # Nodes with ping checks (pc-a, pc-c) carry 0.4 for the address; address-only
+        # nodes (pc-b, pc-d) carry their full 1.0 (a correct pc-b must not read as half done).
+        score += 0.4 if node in PINGS else 1.0
+    else:
+        feedback.append(f"\u274c {node}: expected {spec['ip']}/24 on {spec['dev']} \u2014 {detail}")
+
+    passed = ok
+
+    if node in PINGS:
+        p = PINGS[node]
+        reach_total = len(p["must_reach"])
+        reach_ok = 0
+        for target in p["must_reach"]:
+            good, _ = _ping_from(container, target)
+            if good:
+                feedback.append(f"\u2705 {node} can ping {target} (same VLAN)")
+                reach_ok += 1
+            else:
+                feedback.append(f"\u274c {node} cannot ping {target} (same VLAN \u2014 should reply)")
+        # positive reachability = 0.4
+        score += 0.4 * (reach_ok / reach_total) if reach_total else 0
+        # negative reachability (isolation) = 0.2; must NOT reach the other VLAN
+        iso_ok = True
+        for target in p["must_not_reach"]:
+            good, _ = _ping_from(container, target)
+            if good:
+                feedback.append(f"\u274c {node} CAN reach {target} \u2014 the VLANs are NOT "
+                                f"isolated (same subnet + shared switch = flat L2)")
+                iso_ok = False
+            else:
+                feedback.append(f"\u2705 {node} cannot reach {target} (other VLAN \u2014 correctly "
+                                f"isolated)")
+        if iso_ok:
+            score += 0.2
+        passed = ok and reach_ok == reach_total and iso_ok
+
+    return {
+        "passed": passed,
+        "score": round(score, 3),
+        "feedback": feedback,
+        "competencies": (
+            ["VLANs and bridge-domains", "Ping verification", "L2 segmentation"]
+            if node in PINGS else ["IP addressing within a subnet"]
+        ),
+    }
+
+
+def grade_all(session):
+    results = {}
+    for node in ["pc-a", "pc-b", "pc-c", "pc-d", "sw1"]:
+        results[node] = grade(session, node)
+    # Lab passes when both VLANs work internally AND cross-VLAN is blocked AND switch is real.
+    lab_passed = (
+        results["pc-a"]["passed"]
+        and results["pc-b"]["passed"]
+        and results["pc-c"]["passed"]
+        and results["pc-d"]["passed"]
+        and results["sw1"]["passed"]
+    )
+    refused = [n for n, r in results.items() if r.get("status") == "refused"]
+    if refused:
+        summary = ("Demo lab 3 could not be graded \u2014 %s could not be examined, so nothing "
+                   "here is a verdict about your configuration. Restart the lab (End Lab, then "
+                   "Start Lab) and reconfigure." % ", ".join(sorted(refused)))
+    else:
+        summary = (
+            "Demo lab 3 PASSES \u2014 VLAN 10 and VLAN 20 each work internally and are isolated "
+            "from each other, on a real switch."
+            if lab_passed
+            else "Demo lab 3 is not yet complete \u2014 see per-node feedback."
+        )
+    return {"passed": lab_passed, "nodes": results, "summary": summary}
+
+
+if __name__ == "__main__":
+    import sys
+    s = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
+    print(json.dumps(grade_all(s), indent=2))
+
+
+def _self_identifying(fn):
+    def _wrapped(session, node):
+        res = fn(session, node)
+        if isinstance(res, dict):
+            res.setdefault("node", node)
+        return res
+    return _wrapped
+
+
+grade = _self_identifying(grade)
