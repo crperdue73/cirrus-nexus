@@ -116,15 +116,20 @@ def main() -> int:
         # 6. FRONTEND renders the verdict (added 2026-12-08). Measured before: backend emitted
         #    degraded_nodes correctly, frontend/index.html never referenced it -> red row, no culprit.
         html = (ROOT / "frontend" / "index.html").read_text()
-        reads_field = "degraded_nodes" in html
+        # Normalise whitespace before matching: the template splits `degraded_nodes` and `.join(`
+        # across lines (measured in the fix), so a raw substring test can pass on an OLD frontend
+        # that never names the nodes. Collapse all runs of whitespace to one space first.
+        import re as _re
+        norm = _re.sub(r"\s+", " ", html)
+        reads_field = "degraded_nodes" in norm
         check("frontend: index.html reads s.degraded_nodes (a verdict nobody renders is silent)",
               reads_field, "index.html never references degraded_nodes")
         # The row must NAME the failed nodes (join over the array), not just say "something broke".
-        names_nodes = reads_field and "degraded_nodes.join" in html
-        check("frontend: degraded row names the failed switches (degraded_nodes.join)",
+        names_nodes = reads_field and "degraded_nodes.join(" in norm
+        check("frontend: degraded row names the failed switches (degraded_nodes.join(...))",
               names_nodes, "index.html reads the field but never lists the node names")
         # And it must be reached through a status branch, so a clean session shows nothing.
-        gated_on_status = "status === 'degraded'" in html
+        gated_on_status = "status === 'degraded'" in norm
         check("frontend: the warning is gated on status === 'degraded' (clean row stays clean)",
               gated_on_status, "no status === 'degraded' branch in index.html")
     finally:
