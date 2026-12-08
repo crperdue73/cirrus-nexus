@@ -26,6 +26,13 @@ WAS ANY OF THIS WITNESSED? -> these assertions.
 `list_sessions` takes an optional Request for URL rewriting; we pass None, which it
 already tolerates. No docker, no container, no ttyd -- pure in-memory SESSIONS.
 
+
+  6. FRONTEND (added 2026-12-08, Selina): the panel a student reads must actually RENDER the degraded
+     verdict and the node names. Pinned by measurement -- before the fix, `list_sessions` emitted
+     `degraded_nodes` perfectly and `frontend/index.html` had no reference to it, so `status="degraded"`
+     drew a red row and the student still could not tell which switch failed. A backend that tells the
+     truth to a frontend that never reads it is a silent verdict.
+
 Usage:  python3 tools/check_session_degraded_serialized.py     # rc=0 when every assertion holds
 """
 
@@ -105,6 +112,21 @@ def main() -> int:
         ok = rec.get("degraded_nodes") == []
         check("get: clean session -> degraded_nodes [] (never a false alarm)", ok,
               "deg=%r" % (rec.get("degraded_nodes"),))
+
+        # 6. FRONTEND renders the verdict (added 2026-12-08). Measured before: backend emitted
+        #    degraded_nodes correctly, frontend/index.html never referenced it -> red row, no culprit.
+        html = (ROOT / "frontend" / "index.html").read_text()
+        reads_field = "degraded_nodes" in html
+        check("frontend: index.html reads s.degraded_nodes (a verdict nobody renders is silent)",
+              reads_field, "index.html never references degraded_nodes")
+        # The row must NAME the failed nodes (join over the array), not just say "something broke".
+        names_nodes = reads_field and "degraded_nodes.join" in html
+        check("frontend: degraded row names the failed switches (degraded_nodes.join)",
+              names_nodes, "index.html reads the field but never lists the node names")
+        # And it must be reached through a status branch, so a clean session shows nothing.
+        gated_on_status = "status === 'degraded'" in html
+        check("frontend: the warning is gated on status === 'degraded' (clean row stays clean)",
+              gated_on_status, "no status === 'degraded' branch in index.html")
     finally:
         app.SESSIONS.clear()
         app._get_lab = orig_get_lab
