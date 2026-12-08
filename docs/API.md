@@ -107,8 +107,8 @@ cache, so an edited grader takes effect here.
 ### `POST /api/sessions/start?lab_id=…&student_name=…`
 
 Deploys the lab with containerlab and opens a session. `lab_id` is required; `student_name`
-defaults to `Student`. The response carries the `session_id` and a per-node `ttyd` URL — one
-terminal per container, on a port allocated from **`TTYD_PORT_BASE`–`TTYD_PORT_MAX` = 8765–9765**
+defaults to `Student`. The response carries the `session_id`, the session `status`, and a per-node
+`ttyd` URL — one terminal per container, on a port allocated from **`TTYD_PORT_BASE`–`TTYD_PORT_MAX` = 8765–9765**
 (`backend/main.py:94-95`; the allocator skips ports held by live sessions or tracked ttyd processes
 and raises rather than wrapping onto one — `_allocate_port`, `backend/main.py:1203`).
 
@@ -117,6 +117,19 @@ an unknown lab is `404`, a **failed deploy is `500`** — a start that could not
 reports a session it does not have. A start can also be refused with `409` (a `CapabilityRefusal`: the
 system will not deploy a lab it cannot later attribute) and in both failure paths the containers the
 attempt already created are torn down rather than leaked.
+
+#### `status` is a verdict: `running` or `degraded`
+
+`status` is `"running"` for a clean start, but **`"degraded"`** when the lab came up with a node that
+will grade wrong for reasons the student did not cause. Today that is one honest case: an SR Linux
+switch whose `startup-config` failed to apply (the container is up but its front-panel ports are
+admin-down and it has no `irb0`). A degraded response also carries **`degraded_nodes`** — the names of
+the nodes that failed — so the reader can say *which* switch to fix, not merely that something is
+wrong. Both `GET /api/sessions` and `GET /api/sessions/{session_id}` carry the same `status` +
+`degraded_nodes` pair; a clean session is `"running"` with `degraded_nodes: []`. Grading a lost or
+unapplied node is a `refused` sub-status carrying the node name and the one working remedy (restart
+the lab), never a `passed: false` about the student's configuration. `tools/check_api_doc.py`
+holds this section to the `"degraded"` literals `backend/main.py` actually assigns.
 
 ### `GET /api/sessions` — live sessions
 

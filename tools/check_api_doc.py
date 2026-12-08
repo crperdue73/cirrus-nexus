@@ -264,6 +264,49 @@ def check_status_table(text, ops):
         )
 
 
+DEGRADED_LITERAL = '"degraded"'
+def check_degraded_status(page_text: str) -> None:
+    """The page's degraded-verdict section must match the literal backend/main.py assigns."""
+    try:
+        backend_src = open(os.path.join(BACKEND, "main.py"), encoding="utf-8").read()
+    except OSError as e:
+        bad("the degraded status section can be read against backend/main.py", str(e))
+        return
+    assigns = re.findall(r'(?:status|start_status)\s*=\s*[^\n]*"degraded"', backend_src)
+    # Whether the code READS the literal in a branch is not an assignment; count only assignment sites.
+    if not assigns:
+        bad(
+            "the page documents degraded because the code assigns it",
+            "backend/main.py never assigns a 'degraded' status; the page's section is describing a ghost",
+        )
+        return
+    ok("backend assigns a 'degraded' session status", f"{len(assigns)} assignment site(s)")
+
+    if "degraded" not in page_text:
+        bad(
+            "docs/API.md documents the degraded session status",
+            "the code emits status='degraded' but the page never mentions it",
+        )
+        return
+    if "degraded_nodes" not in page_text:
+        bad(
+            "docs/API.md names the degraded_nodes field",
+            "the page says 'degraded' but never names the field that says WHICH node failed",
+        )
+        return
+    ok("docs/API.md documents status='degraded' with the degraded_nodes field")
+
+    # A degraded verdict must be sold as "not the student's fault", not as a generic error.
+    if "not" in page_text.lower() and ("did not cause" in page_text or "not a verdict" in page_text.lower()
+                                       or "restart the lab" in page_text.lower()):
+        ok("the page frames degraded as a system fault with a working remedy, not a student error")
+    else:
+        bad(
+            "the page frames degraded as a system fault with a working remedy, not a student error",
+            "a degraded start is not the student's configuration; the page should say so",
+        )
+
+
 def main():
     if not os.path.isfile(API_DOC):
         die("docs/API.md is missing")
@@ -398,7 +441,15 @@ def main():
     # 7. the Status codes table, read against the handlers' raise sites
     check_status_table(text, ops)
 
-    # 8. out of scope, said out loud
+        # 8. the "degraded" verdict (added 2026-12-08, Selina). The page now documents that a session's
+    #    `status` can be "degraded" carrying `degraded_nodes`. Measure it against the literal the
+    #    handlers actually assign -- a page that names a status nothing emits, or omits one the code
+    #    emits, is the same silent drift this tool exists to catch. (Before: /api/sessions/start's
+    #    section said nothing about `degraded`, so the double-failure shape the fix introduced was
+    #    undocumented to API readers while the frontend rendered it.)
+    check_degraded_status(text)
+
+    # 9. out of scope, said out loud
     info(
         "NOT checked here (stated in the page, but not carried by the OpenAPI document)",
         "the ttyd port range 8765-9765, the /docs and /redoc exposure notes, and the "
