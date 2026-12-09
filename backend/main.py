@@ -1045,6 +1045,15 @@ def _on_startup_reconcile():
 GHOST_REAP_SECONDS = int(os.environ.get("NEXUS_GHOST_REAP_SECONDS", "120"))
 GHOST_REAP_ENABLED = os.environ.get("NEXUS_GHOST_REAP", "1") not in ("0", "false", "False")
 
+# ABANDONED-SESSION TTL REAP (2026-12-09): reclaim a running lab whose client
+# vanished mid-start (never got its session_id, so it can never POST /stop). Such
+# a session has LIVE containers, so the liveness reaper above never touches it --
+# it is pure leak. OFF by default: this DESTROYS containers, so an operator opts in
+# with a deliberate TTL. Keyed off last_active_at (bumped on grade), never
+# created_at, so a student actively working is never reaped. TTL in seconds.
+ABANDON_REAP_ENABLED = os.environ.get("NEXUS_ABANDON_REAP", "0") not in ("0", "false", "False")
+ABANDON_TTL_SECONDS = int(os.environ.get("NEXUS_ABANDON_TTL_SECONDS", str(4 * 60 * 60)))
+
 
 def _classify_lost_nodes(sessions: dict, live_names: set[str]) -> tuple[list[str], list[tuple[str, list[str]]]]:
     """Pure classification of the ghost-reaper's per-session decision.
@@ -1081,6 +1090,33 @@ def _classify_lost_nodes(sessions: dict, live_names: set[str]) -> tuple[list[str
         if dead_nodes:
             degraded.append((sid, dead_nodes))
     return dropped, degraded
+
+
+def _classify_abandoned(sessions: dict, now: float, ttl: float, get_lab=lambda lid: None) -> list[str]:
+    """Pure classification of ABANDONED sessions for the ghost-reaper's TTL pass.
+
+    A session is ABANDONED when its containers are still alive but no client has
+    touched it for longer than `ttl` -- the case that leaks a running 5-node lab:
+    `start` deploys for 50-73s, and a client that gives up mid-start (browser tab
+    closed, fetch aborted at an old timeout) never receives the session_id, so
+    nobody ever POSTs /stop. The container-liveness reaper never fires on it
+    because the containers ARE live; only an inactivity cap can reclaim it.
+
+    Decided on LAST ACTIVITY, not created_at, so a student actively working in a
+    terminal is never reaped: `last_active_at` is seeded to created_at at start
+    and bumped on every grade. A long-lived-but-idle session past `ttl` is exactly
+    the leak we want to reclaim.
+
+    Pure and docker-free so a witness can call it with a synthetic clock. Returns
+    session ids to tear down, oldest-inactive first.
+    """
+    out: list[tuple[float, str]] = []
+    for sid, s in sessions.items():
+        last = s.get("last_active_at") or s.get("created_at") or 0.0
+        if now - last >= ttl:
+            out.append((last, sid))
+    out.sort()
+    return [sid for _, sid in out]
 
 
 async def _ghost_reap_loop():
@@ -1140,6 +1176,34 @@ async def _ghost_reap_loop():
             if dropped:
                 print(f"[ghost-reap] dropped {len(dropped)} ghost session(s): {dropped} "
                       f"(registry {before} -> {len(SESSIONS)})")
+
+            # ABANDONED-SESSION TTL pass (opt-in). Reclaims a live lab whose client
+            # vanished and never got its session_id. Torn down for real (destroy_lab)
+            # so containers are reclaimed, not just forgotten. Only when enabled;
+            # last_active_at protects anyone actively grading. (2026-12-09)
+            if ABANDON_REAP_ENABLED:
+                abandoned = _classify_abandoned(
+                    SESSIONS, time.time(), ABANDON_TTL_SECONDS, _get_lab
+                )
+                for sid in abandoned:
+                    session = SESSIONS.get(sid)
+                    if not session:
+                        continue
+                    lab = _get_lab(session.get("lab_id", ""))
+                    try:
+                        if lab:
+                            destroy_lab(lab, sid)
+                        else:
+                            names = [n for n in (session.get("nodes") or {}).values() if n]
+                            if names:
+                                subprocess.run(["docker", "rm", "-f"] + names,
+                                               capture_output=True, text=True, timeout=120)
+                        SESSIONS.pop(sid, None)
+                        print(f"[abandon-reap] reclaimed abandoned session {sid} "
+                              f"(inactive >= {ABANDON_TTL_SECONDS}s); "
+                              f"registry {before} -> {len(SESSIONS)}")
+                    except Exception as e:
+                        print(f"[abandon-reap] session {sid} teardown failed (kept): {e}")
         except Exception as e:
             print(f"[ghost-reap] error (non-fatal): {e}")
 
@@ -1841,6 +1905,11 @@ def grade_config(session_id: str, lab_id: str, node: str) -> GraderResult:
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
+    # Activity bump: grading is the truest signal a student is working. The
+    # abandoned-session TTL reaper keys off last_active_at, so a grade on a long
+    # lab must protect it from being reclaimed mid-use. (2026-12-09)
+    session["last_active_at"] = time.time()
+
     lab = _get_lab(lab_id)
     if not lab:
         raise HTTPException(status_code=404, detail="Lab not found")
@@ -2170,6 +2239,10 @@ def start_lab(lab_id: str, student_name: str = "Student", request: Request = Non
                 "student_name": student_name,
                 "status": start_status,
                 "created_at": time.time(),
+                # Seed last activity at start; bumped on every grade. The
+                # abandoned-session TTL reaper keys off this, not created_at, so a
+                # student who is actually working is never reaped. (2026-12-09)
+                "last_active_at": time.time(),
                 "nodes": containers,
                 "ttyd_ports": ttyd_ports,
                 # node -> {port, container, url, pid}. Kept so a page reload can offer
