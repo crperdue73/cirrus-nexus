@@ -121,16 +121,46 @@ def main():
         readme_deps = [d.strip(" `") for d in deps_m.group(1).split(",") if d.strip(" `")]
     # The installer's first pip line ends in `|| pip3 install ...` as a fallback, so the
     # capture must stop at the `||` rather than swallowing the shell operator.
-    pip_m = re.search(r"^pip3 install ([^\n|]*)", install, re.M)
+    pip_m = re.search(r"^\s*pip3 install ([^\n|]*)", install, re.M)
     pip_line = pip_m.group(1) if pip_m else ""
-    missing = [d for d in readme_deps if not re.search(r"\b%s\b" % re.escape(d), pip_line)]
-    claim(
-        readme_deps and not missing,
-        "Python deps named in the README are the ones pip installs",
-        "README names %s; pip3 line %r%s"
-        % (readme_deps or "(none found)", pip_line.strip()[:90],
-           "" if not missing else "; MISSING %s" % missing),
-    )
+    # Two legitimate forms exist:
+    #   (a) an explicit list:           pip3 install ... fastapi uvicorn pyyaml
+    #   (b) from requirements.txt:      pip3 install ... -r requirements.txt
+    # Form (b) is STRONGER, not weaker: the README claims the installer installs what
+    # the file names, so read the file and compare against it. (Added 2026-11-25: the
+    # installer was moved to -r and this check went red because it only knew form a.)
+    reqm = re.search(r"-r\s+[\"']?(?:" + re.escape("${REQS}") + r"|\S*requirements\.txt)", pip_line)
+    if reqm:
+        # The installer may pass the file as "${REQS}" (a variable) instead of a literal
+        # path. Resolve that variable's assignment so we still read the real file.
+        reqs_rel = "requirements.txt"
+        var_m = re.search(r'^\s*REQS="\$\{SCRIPT_DIR\}/([^"]+)"', install, re.M)
+        if var_m:
+            reqs_rel = var_m.group(1).strip()
+        reqs_path = os.path.join(ROOT, reqs_rel)
+        try:
+            with open(reqs_path, encoding="utf-8") as fh:
+                req_lines = [ln.split("#", 1)[0].strip() for ln in fh]
+        except OSError:
+            req_lines = []
+        pkg_names = [re.split(r"[<>=!~\[ ;]", ln, 1)[0].strip() for ln in req_lines if ln]
+        missing = [d for d in readme_deps if d not in pkg_names]
+        claim(
+            readme_deps and req_lines and not missing,
+            "Python deps named in the README are the ones pip installs",
+            "README names %s; requirements.txt names %s%s"
+            % (readme_deps or "(none found)", pkg_names,
+               "" if not missing else "; MISSING %s" % missing),
+        )
+    else:
+        missing = [d for d in readme_deps if not re.search(r"\b%s\b" % re.escape(d), pip_line)]
+        claim(
+            readme_deps and not missing,
+            "Python deps named in the README are the ones pip installs",
+            "README names %s; pip3 line %r%s"
+            % (readme_deps or "(none found)", pip_line.strip()[:90],
+               "" if not missing else "; MISSING %s" % missing),
+        )
 
     # --- Where it lands ------------------------------------------------------------------
     dir_m = re.search(r'^AEGIS_DIR="([^"]+)"', install, re.M)
@@ -144,6 +174,25 @@ def main():
         README_INSTALL_DIR in para,
         "the README actually mentions the install directory",
         "the audited paragraph names %r" % README_INSTALL_DIR,
+    )
+
+    # --- The copy must be re-runnable -----------------------------------------------
+    # `cp -r <src> ${AEGIS_DIR}/<same name>` nests the source inside the destination
+    # when the destination already exists. Re-running the installer over an existing
+    # ${AEGIS_DIR} therefore created lab-definitions/lab-definitions/, backend/backend/
+    # etc. Measured 2026-11-25: nine stale files sat one level too deep in /opt/aegis,
+    # invisible to the lab loader (it globs one level) and shipped by every reinstall.
+    # Require the install to copy CONTENTS (`src/.` -> `dst/`) rather than the dir.
+    nesting = []
+    for name in ("backend", "frontend", "lab-definitions"):
+        pat = (r'^\s*cp\s+-r\s+"\$\{SCRIPT_DIR\}/%s"\s+"\$\{AEGIS_DIR\}/%s"'
+               % (re.escape(name), re.escape(name)))
+        if re.search(pat, install, re.M):
+            nesting.append(name)
+    claim(
+        not nesting,
+        "the install's directory copies are re-runnable (copy contents, not the dir)",
+        "nests on re-install: %s" % (nesting or "none -- every copy uses src/. -> dst/"),
     )
 
     # --- What it builds and pre-pulls ----------------------------------------------------

@@ -25,7 +25,10 @@ metadata:
   - Click into the terminal for PC-B
   - 'Assign an IP: ip addr add 10.0.1.2/24 dev eth1'
   - 'Bring the interface up: ip link set eth1 up'
-  - The switch (SR Linux) is a REAL switch; its IRB 10.0.1.254/24 ships pre-configured.
+  - The switch (SR Linux) is a REAL switch; its IRB 10.0.1.254/24 is applied by
+    the switch's own start-up commit. If that commit is rejected (Unacceptable
+    syslog configuration / log_mgr), the IRB never comes up — that is a host
+    condition, not your config. See "The switch's start-up commit" in the guide.
   - 'From PC-A, prove the lab: ping 10.0.1.254 (the switch) AND ping 10.0.1.2 (PC-B).
     Both must reply.'
   - 'Optional: on the switch, sr_cli ''show interface irb0'' to confirm the IRB is

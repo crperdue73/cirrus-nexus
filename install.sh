@@ -158,18 +158,40 @@ fi
 # --- Step 5: Python Dependencies ---------------------------------------------
 log "Step 5: Installing Python dependencies..."
 
-pip3 install --quiet --break-system-packages fastapi uvicorn pyyaml 2>/dev/null \
-    || pip3 install --quiet fastapi uvicorn pyyaml
-
-log "Python deps installed (fastapi, uvicorn, pyyaml)"
+# requirements.txt is the single source of truth for runtime deps (its own header
+# says so: "install.sh installs these; kept here so CI and tooling share one source
+# of truth"). That claim was FALSE until 2026-11-24: this block hardcoded the same
+# three packages and never read the file, so a dependency added to requirements.txt
+# would be silently absent on a fresh install. Read the file, and fail loudly if it
+# is missing rather than installing a remembered list.
+REQS="${SCRIPT_DIR}/requirements.txt"
+if [[ -f "${REQS}" ]]; then
+    pip3 install --quiet --break-system-packages -r "${REQS}" 2>/dev/null \
+        || pip3 install --quiet -r "${REQS}"
+    log "Python deps installed from requirements.txt"
+else
+    err "requirements.txt not found at ${REQS} — refusing to install from a hardcoded list"
+    exit 1
+fi
 
 # --- Step 6: Copy AEGIS to install location ----------------------------------
 log "Step 6: Installing AEGIS to ${AEGIS_DIR}..."
 
 mkdir -p "${AEGIS_DIR}"
-cp -r "${SCRIPT_DIR}/backend"     "${AEGIS_DIR}/backend"
-cp -r "${SCRIPT_DIR}/frontend"    "${AEGIS_DIR}/frontend"
-cp -r "${SCRIPT_DIR}/lab-definitions" "${AEGIS_DIR}/lab-definitions"
+# `cp -r src dst` nests when dst already EXISTS: re-running the installer over an
+# existing ${AEGIS_DIR} produced lab-definitions/lab-definitions/ (and the same under
+# backend/ and frontend/). Measured 2026-11-25: 9 stale files sat one level too deep
+# in /opt/aegis, invisible to the lab loader (which globs one level) but shipped by
+# every reinstall. Copy the CONTENTS in, so the result is the same on a fresh host and
+# on a re-install.
+cp -r "${SCRIPT_DIR}/backend/."     "${AEGIS_DIR}/backend/"
+cp -r "${SCRIPT_DIR}/frontend/."    "${AEGIS_DIR}/frontend/"
+cp -r "${SCRIPT_DIR}/lab-definitions/." "${AEGIS_DIR}/lab-definitions/"
+# requirements.txt rides along with the install so the deployed tree can be audited
+# against the repo (tools/check_deploy_sync.py) and so an operator on the box can
+# see what the install actually pulled. (Found 2026-11-24: it was never copied, and
+# the deploy-sync check went red on its first run because of exactly this.)
+cp    "${SCRIPT_DIR}/requirements.txt" "${AEGIS_DIR}/requirements.txt"
 cp    "${SCRIPT_DIR}/Dockerfile.frr"  "${AEGIS_DIR}/Dockerfile.frr"
 # (Dockerfile.frr-bgp removed 2026-09-20 — that substrate is not part of this product.)
 cp    "${SCRIPT_DIR}/README.md"       "${AEGIS_DIR}/README.md"

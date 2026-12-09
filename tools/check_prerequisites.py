@@ -150,11 +150,23 @@ def main():
           "a shipped topology now sets a `platform:`/`arch:` override — the README says "
           "the topology has no architecture override")
 
-    # -- 6. Python packages. README: three names, unpinned, installed by name to pip3;
-    #       `requirements.txt` is NOT what install.sh reads.
-    install_has(r"pip3 install --quiet --break-system-packages fastapi uvicorn pyyaml",
-                "the unpinned `pip3 install … fastapi uvicorn pyyaml` line")
-    install_lacks(r"pip3? install[^\n]*-r\s+\S*requirements", "a `pip3 install -r requirements.txt`")
+    # -- 6. Python packages. README: three names, unpinned, installed from the FILE.
+    #       Reversed 2026-11-24: install.sh used to hardcode the three names while
+    #       requirements.txt's own header claimed "install.sh installs these". That was
+    #       false, so the installer now reads the file (and exits if it is missing).
+    #       The check is inverted to witness the new shape -- otherwise fixing the
+    #       installer would leave this check asserting the old, broken behaviour and the
+    #       honest fix would go red forever.
+    install_has(r"pip3 install[^\n]*-r\s+\"?\$\{REQS\}",
+                "the `pip3 install … -r ${REQS}` line (installer reads requirements.txt)")
+    install_has(r'REQS="\$\{SCRIPT_DIR\}/requirements\.txt"',
+                "the REQS=.../requirements.txt assignment")
+    install_lacks(r"pip3 install[^\n]*(?:--break-system-packages )?fastapi uvicorn pyyaml",
+                  "a hardcoded `pip3 install … fastapi uvicorn pyyaml` list")
+    claim(re.search(r'-f\s+\"\$\{REQS\}\"', install) is not None
+          and re.search(r'requirements\.txt not found', install) is not None,
+          "install.sh no longer fails loudly when requirements.txt is absent — it would fall back "
+          "to installing nothing and leave a host missing its runtime deps")
     # requirements.txt is read by name, comments stripped — its own header lines are prose.
     req = [ln.strip() for ln in requirements.splitlines()
            if ln.strip() and not ln.strip().startswith("#")]
