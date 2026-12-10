@@ -887,6 +887,54 @@ def _running_clab_containers() -> list[tuple[str, str, str]]:
     return rows
 
 
+def sweep_orphan_clab_dirs() -> list[str]:
+    """Remove containerlab runtime dirs left in the source tree with no live lab.
+
+    WHERE THEY COME FROM: containerlab writes `clab-<name>/` (node configs, TLS
+    certs/keys, topology-data.json) beside the topology file. _prepare_topology
+    writes the session copy INTO each lab's own subdirectory so a lab's `assets/`
+    still resolve relatively -- which means every run of a subdirectory lab
+    (e.g. lab-definitions/srl-demo3-vlan/) leaves `clab-aegis-demo-03-vlan-<sid>/`
+    INSIDE the product source tree. A graceful stop is fine: destroy_lab passes
+    `--cleanup`, which removes it, and both _teardown_failed_start and the
+    abandoned-session reaper route through destroy_lab. The gap is a start whose
+    PROCESS was killed mid-deploy (server crash, watchdog SIGKILL, a 50-73s deploy
+    cut short): the dir is written but nothing ever runs destroy, so it persists
+    forever -- with a `.key` in it. Measured 2026-12-10: /opt/aegis carried an
+    orphan clab-aegis-demo-03-vlan-238f287b/ from a run with no matching container.
+
+    This sweeps ONLY directories directly under a lab subdirectory whose sid has
+    NO running container. A running lab's dir is never touched (that would delete
+    a live switch's config). A dir with no parsable sid, or one whose containers
+    are up, is left alone. Best-effort: never raises, returns the names removed.
+    """
+    removed = []
+    try:
+        live = {c[0] for c in _running_clab_containers()}
+        for lab_dir in sorted(LABS_DIR.iterdir()):
+            if not lab_dir.is_dir():
+                continue
+            for cand in lab_dir.iterdir():
+                if not cand.is_dir() or not cand.name.startswith("clab-"):
+                    continue
+                # A live lab has containers named clab-<...>-<node>, i.e. each
+                # starts with `<cand.name>-`. If ANY live container does, the lab
+                # is up and its dir must not be swept. Otherwise the dir is an
+                # orphan from a killed-mid-deploy start -- remove it.
+                if any(c.startswith(cand.name + "-") for c in live):
+                    continue
+                try:
+                    shutil.rmtree(cand)
+                    removed.append(str(cand.relative_to(LABS_DIR)))
+                except OSError as exc:
+                    print(f"[clab-sweep] could not remove {cand}: {exc}", file=sys.stderr)
+    except Exception as exc:  # never take startup down for a tidy-up
+        print(f"[clab-sweep] skipped: {exc}", file=sys.stderr)
+    if removed:
+        print(f"[clab-sweep] removed {len(removed)} orphan clab dir(s): {removed}")
+    return removed
+
+
 def _session_id_from_container(name: str) -> str | None:
     """Extract the 8-char session id from `clab-<topo>-<sid>-<node>`.
 
@@ -1030,6 +1078,10 @@ def _on_startup_reconcile():
         print(f"[reconcile] adopted {n} running session(s) from live containers")
     except Exception as e:
         print(f"[reconcile] failed: {e}")
+    # Reap containerlab runtime dirs left in the source tree by a start that was
+    # killed mid-deploy (nothing else ever removes those). Runs AFTER reconcile so
+    # adopted live labs are known before we decide what is orphaned.
+    sweep_orphan_clab_dirs()
 
 
 # --- Ghost reaper (added 2026-09-27 by Selina, cron-driven) -----------------

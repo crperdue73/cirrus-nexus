@@ -235,6 +235,17 @@ What a failed stop actually means, read off `backend/main.py` and `scripts/clab-
   default `--orphans` mode reaps only labs the running app does not claim, and it refuses to reap
   anything when `/api/sessions` cannot be read (exit 3) or when any `clab-*` container is unlabelled
   (exit 4) — "could not ask" is not "nothing is owned."
+- **A leftover `clab-*` runtime directory is swept at startup.** Because the session topology copy is
+  written into each lab's own subdirectory (so its `assets/` still resolve), containerlab's
+  `clab-<name>/` runtime dir (node configs, TLS certs/keys, `topology-data.json`) lands *inside*
+  `lab-definitions/`. A graceful stop removes it via `destroy_lab`'s `containerlab destroy --cleanup`,
+  and both `_teardown_failed_start` and the abandoned-session reaper route through `destroy_lab`. The
+  one path that leaves it behind is a start whose *process* is killed mid-deploy (crash, watchdog
+  SIGKILL, a 50-73s deploy cut short): nothing runs destroy, so the dir persists with a `.key` in it.
+  `sweep_orphan_clab_dirs()` runs once at startup and removes only directories that have **no** live
+  container under the same name; a running lab's dir, any non-`clab-` dir, and any lab YAML file are
+  never touched. (Measured 2026-12-10: /opt/aegis carried one such orphan; witness:
+  `tools/check_clab_dir_sweep.py`.)
 
 ---
 

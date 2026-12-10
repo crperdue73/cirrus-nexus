@@ -217,6 +217,7 @@ LOCAL_ONLY = [
     (CONTRIBUTING, "check_deploy_collects_cfg_failures"),
     (CONTRIBUTING, "check_start_degraded_config"),
     (CONTRIBUTING, "check_abandoned_session_reap"),
+    (CONTRIBUTING, "check_clab_dir_sweep"),
     (SECURITY, "check_prerequisites"), (SECURITY, "check_install_narrative"),
     (SECURITY, "check_lab_assets"), (SECURITY, "check_api_doc"),
     (SECURITY, "check_api_exposure"),
@@ -246,6 +247,7 @@ LOCAL_ONLY = [
     (SECURITY, "check_session_degraded_serialized"),
     (SECURITY, "check_missing_guide_surface"),
     (SECURITY, "check_demo_three_guide_served"),
+    (SECURITY, "check_clab_dir_sweep"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").
