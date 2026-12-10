@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 38 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 37 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -116,10 +116,6 @@ degraded with exactly the dead node(s) pruned, and a fully-live lab is left alon
 vanished mid-start and never POSTed /stop is reclaimed once inactive past the TTL, keyed off
 `last_active_at` so an actively-graded session with an old `created_at` is never reaped — the leak the
 container-liveness reaper cannot see because the containers are still up),
-`tools/check_clab_dir_sweep.py` (the startup sweep of orphaned containerlab runtime dirs: a `clab-*`
-dir left in `lab-definitions/` by a start whose process was killed mid-deploy, before `destroy` ever
-ran, is removed — with its TLS `.key` — while a running lab's dir, a non-`clab-` dir and a lab YAML are
-never touched),
 `tools/check_ttyd_port_allocator.py` (the ttyd port allocator: a port held by a live ttyd process or
 claimed in a session's map is never reissued, the counter wraps to base past the top, and a full range
 refuses with an error naming it — the RUN 212 bug where a bare rolling counter handed out a socket two

@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 38 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 37 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -55,7 +55,6 @@ python3 tools/check_session_degraded_serialized.py  # 37. GET /api/sessions and 
 python3 tools/check_missing_guide_surface.py  # 38. a served lab with no guide is named in GET /api/labs missing_guide; /api/labs/reload reports 'reloaded with warnings' when one is missing, clean 'reloaded' when all have guides — local only
 python3 tools/check_demo_three_guide_served.py  # 39. demo-03's guide resolves to a real file and GET /api/labs/{demo-03}/guide serves non-empty markdown (no 404); a guideless lab still 404s — local only
 python3 tools/check_abandoned_session_reap.py  # 40. _classify_abandoned reclaims a live lab whose client vanished (inactive past TTL, keyed off last_active_at) and never reclaims a session being graded; last_active_at overrides created_at — local only
-python3 tools/check_clab_dir_sweep.py  # 41. sweep_orphan_clab_dirs removes a clab-* runtime dir left in lab-definitions/ by a killed-mid-deploy start, and never touches a running lab's dir, a non-clab dir or a lab YAML — local only
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 

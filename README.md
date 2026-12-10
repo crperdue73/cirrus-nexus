@@ -495,7 +495,7 @@ platform for its two shipped labs; it is not a finished product. What that means
 | [`docs/RELEASE-NOTES-v0.1.0-draft.md`](docs/RELEASE-NOTES-v0.1.0-draft.md) | release notes for `v0.1.0` — **historical draft**; the tag exists, its GitHub Release was never published (see `v0.2.0`) |
 | [`CONFERENCE.md`](CONFERENCE.md) | booth-operator cheat sheet (install, ports, troubleshooting, reset) — **draft / not maintained**; install & lab-catalog sections corrected to this tree |
 | [`HANDOFF-2026-09-22.md`](HANDOFF-2026-09-22.md) | dated handoff note from a 2026-09-22 demo drive — **historical / not maintained**; counts and lab names in it describe a wider tree than this release (see the banner in the file) |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the ground rules, and the checks to run before pushing (four run in CI, 38 are claim checkers run by hand) |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the ground rules, and the checks to run before pushing (four run in CI, 37 are claim checkers run by hand) |
 | [`SECURITY.md`](SECURITY.md) | how to report a vulnerability privately, the threat model (unauthenticated by design), what's in scope, and the automated checks that exist (four in CI, ten by hand, and no more) |
 | [`CHANGELOG.md`](CHANGELOG.md) | what changed, newest first |
 | [`10-archive/topology-audit-2026-06-09.md`](10-archive/topology-audit-2026-06-09.md) | dated 2026-06-09 topology audit — **historical**, describes a pre-release layout (see `docs/OPERATIONS.md` → Archive). Renamed from `SUMMARY-for-Dad.md` on 2026-10-30 |
@@ -609,10 +609,6 @@ but a missing node is marked degraded and that node pruned, a healthy lab is unt
 `tools/check_abandoned_session_reap.py` for the abandoned-session TTL reaper (a running lab whose
 client vanished mid-start and never POSTed /stop is reclaimed once inactive past the TTL — keyed off
 `last_active_at`, so a session being actively graded is never reaped), and
-`tools/check_clab_dir_sweep.py` for the startup sweep of orphaned containerlab runtime dirs (a
-`clab-*` dir left in `lab-definitions/` by a start whose process was killed mid-deploy — before
-`destroy` ever ran — is removed, while a running lab's dir, a non-`clab-` dir and a lab YAML are never
-touched, so a long-lived host cannot accumulate cert-bearing dirt in the source tree), and
 `tools/check_ttyd_port_allocator.py` for the ttyd port allocator (a port held by a live ttyd
 process or claimed in a session's map is never reissued, the counter wraps to base past the top,
 and a full range refuses with an error naming it — the RUN 212 bug where a rolling counter handed

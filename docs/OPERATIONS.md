@@ -242,10 +242,9 @@ What a failed stop actually means, read off `backend/main.py` and `scripts/clab-
   and both `_teardown_failed_start` and the abandoned-session reaper route through `destroy_lab`. The
   one path that leaves it behind is a start whose *process* is killed mid-deploy (crash, watchdog
   SIGKILL, a 50-73s deploy cut short): nothing runs destroy, so the dir persists with a `.key` in it.
-  `sweep_orphan_clab_dirs()` runs once at startup and removes only directories that have **no** live
-  container under the same name; a running lab's dir, any non-`clab-` dir, and any lab YAML file are
-  never touched. (Measured 2026-12-10: /opt/aegis carried one such orphan; witness:
-  `tools/check_clab_dir_sweep.py`.)
+  `_sweep_orphaned_topology_dirs()` runs once at startup (disable with `NEXUS_SWEEP_ORPHAN_DIRS=0`) and
+  removes only directories with **no** matching container (`docker ps -a`, so a stopped-but-present
+  lab is kept); a running lab's dir is never touched.
 
 ---
 
