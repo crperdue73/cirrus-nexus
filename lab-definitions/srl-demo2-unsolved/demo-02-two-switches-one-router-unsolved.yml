@@ -59,6 +59,14 @@ metadata:
     - Static routing to a remote subnet
     - End-to-end ping and traceroute verification
   prerequisites: [demo-01-two-pcs-and-a-real-switch-unsolved]
+# Explicit management subnet so clab does NOT default to 172.20.20.0/24.
+# WHY (2026-12-10): a CI30 class hit 'Pool overlaps' because 172.20.20.0/24 is
+# inside an existing wiki-net 172.20.0.0/16 on their deploy host. 172.31.20.0/24
+# is outside every network seen on those hosts. Deploys are serialized (shared
+# 'clab' net), so a fixed subnet is correct here. Override per-host if needed.
+mgmt:
+  network: clab
+  ipv4-subnet: 172.31.20.0/24
 name: aegis-demo-02-srl-two-switch-router
 topology:
   nodes:
