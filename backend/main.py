@@ -1583,6 +1583,66 @@ def _apply_srlinux_startup_config(container_name: str, cfg_path: Path) -> bool:
         return True
 
 
+def _ensure_clab_mgmt_subnet(clean_path: Path) -> None:
+    """Make the shared `clab` docker network match the lab's pinned mgmt subnet.
+
+    WHY (measured 2026-12-11): containerlab creates ONE shared docker network named
+    `clab` on first deploy and REUSES it forever after. `--reconfigure` rebuilds
+    containers but never touches that network's subnet. So once a host has a `clab`
+    network -- e.g. left by an earlier install that used the OLD default
+    172.20.20.0/24 -- a lab whose topology pins `mgmt.ipv4-subnet: 172.31.20.0/24`
+    deploys its containers onto the STALE 172.20.20.0/24 anyway. Proven on
+    dept-dragon-tech: pre-created `clab` on 172.20.20.0/24, started demo-01 (pinned
+    to 172.31.20.0/24), and the containers came up on 172.20.20.x. The pinned subnet
+    in the YAML is silently ignored, so the original 'Pool overlaps wiki-net' bug the
+    pin was meant to fix comes right back on any reused classroom host.
+
+    Fix: before deploy, read the desired subnet from the topology we are about to
+    deploy; if a `clab` network already exists with a DIFFERENT subnet, remove it so
+    containerlab recreates it on the pinned subnet. Safe because deploys are
+    serialized under _DEPLOY_LOCK and the `clab` net is empty between sessions (every
+    lab is stopped before the next starts; the orphan/ghost reapers guarantee no live
+    containers). If the subnet already matches, or the net is absent, do nothing --
+    containerlab will create it correctly on its own.
+    """
+    try:
+        with open(clean_path) as f:
+            data = yaml.safe_load(f)
+    except Exception:
+        return  # never let this guard break a deploy it cannot reason about
+    mgmt = data.get("mgmt") if isinstance(data, dict) else None
+    desired = mgmt.get("ipv4-subnet") if isinstance(mgmt, dict) else None
+    if not desired:
+        return  # lab does not pin a subnet; leave clab to its own default
+
+    # Read the existing clab network's first IPv4 subnet (if any).
+    present = subprocess.run(
+        ["docker", "network", "inspect", "clab",
+         "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if present.returncode != 0:
+        return  # network absent -> containerlab will create it on the pinned subnet
+    existing = present.stdout.split()
+    if desired in existing:
+        return  # already correct
+
+    # Mismatch: drop the stale network so containerlab recreates it correctly. It is
+    # empty (serialized deploys, all prior labs stopped), so disconnect is not an issue;
+    # if something unexpected is attached, docker refuses and we surface that as a real
+    # error rather than silently deploying onto the wrong subnet.
+    removed = subprocess.run(
+        ["docker", "network", "rm", "clab"],
+        capture_output=True, text=True, timeout=15,
+    )
+    if removed.returncode != 0:
+        raise RuntimeError(
+            "clab network has subnet(s) "
+            f"{existing} but this lab pins {desired}, and removing it failed: "
+            f"{removed.stderr.strip()}. Refusing to deploy onto the wrong subnet."
+        )
+
+
 def deploy_lab(lab: LabDef, session_id: str) -> dict:
     """Deploy a ContainerLab topology with a session-unique name, return node info."""
     if not (LABS_DIR / lab.topology_file).exists():
@@ -1597,6 +1657,9 @@ def deploy_lab(lab: LabDef, session_id: str) -> dict:
     clean_path, unique_name = _prepare_topology(lab, session_id)
 
     try:
+        # The shared `clab` network is reused across deploys; make sure its subnet
+        # matches this lab's pin before containerlab reuses a stale one.
+        _ensure_clab_mgmt_subnet(clean_path)
         result = subprocess.run(
             ["containerlab", "deploy", "-t", str(clean_path), "--reconfigure"],
             capture_output=True, text=True, timeout=AEGIS_DEPLOY_TIMEOUT
