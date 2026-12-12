@@ -2374,7 +2374,14 @@ def list_sessions(request: Request = None):
     is mid-teardown); a state is never cited without its identity.
     """
     sessions = []
-    for sid, s in SESSIONS.items():
+    # Snapshot the items before iterating: the ghost/abandon reaper runs in a
+    # background thread and pops from SESSIONS without _DEPLOY_LOCK, so a plain
+    # `SESSIONS.items()` iteration can raise 'dictionary changed size during
+    # iteration' and 500 the request. Measured 2026-12-12: a GET /api/sessions
+    # during heavy start/stop+reload returned Internal Server Error, then 200 on
+    # retry. list() takes a point-in-time copy; a session popped after the
+    # snapshot is simply not in this response, which is correct.
+    for sid, s in list(SESSIONS.items()):
         # RUN 248: the panel a human reads could say "substrate changed" but never WHAT it changed
         # to, and never named the pinned image. Carry the lab's substrate image alongside the digest
         # so the panel can name it, the same way the start-success view does (run 247). A lab with no

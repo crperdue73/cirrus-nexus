@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 38 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 39 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -112,7 +112,8 @@ so a regression that turns every non-pass into a refusal, or lets a dead switch 
 live container is DROPPED, one with some containers still up but a registry node gone is marked
 degraded with exactly the dead node(s) pruned, and a fully-live lab is left alone — the split
 `grade_config` relies on to refuse a half-dead lab as a system fault instead of scoring the student),
-`tools/check_clab_mgmt_subnet.py` (a stale shared `clab` docker network on a subnet other than the lab's pinned `mgmt.ipv4-subnet` is removed before deploy so containerlab recreates it on the pinned subnet; a matching or absent network is left untouched, and a failed removal refuses the deploy rather than silently deploying onto the wrong subnet)
+`tools/check_clab_mgmt_subnet.py` (a stale shared `clab` docker network on a subnet other than the lab's pinned `mgmt.ipv4-subnet` is removed before deploy so containerlab recreates it on the pinned subnet; a matching or absent network is left untouched, and a failed removal refuses the deploy rather than silently deploying onto the wrong subnet),
+`tools/check_list_sessions_snapshot.py` (GET /api/sessions snapshots `SESSIONS` before iterating, so a ghost/abandon-reaper pop in the background thread cannot raise `dictionary changed size during iteration` and 500 the request — a concurrency fault measured live 2026-12-12: a plain iteration raised while a worker thread churned the registry),
 `tools/check_abandoned_session_reap.py` (the abandoned-session TTL classifier: a live lab whose client
 vanished mid-start and never POSTed /stop is reclaimed once inactive past the TTL, keyed off
 `last_active_at` so an actively-graded session with an old `created_at` is never reaped — the leak the
