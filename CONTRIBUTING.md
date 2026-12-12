@@ -59,6 +59,18 @@ python3 tools/check_clab_mgmt_subnet.py  # 41. a stale shared `clab` docker netw
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 
+**Live API regression suite.** The checkers above inspect the tree/source. `tests/test_api.py` hits a
+**running** AEGIS the way a caller does (the API contract: `/api/labs` shape, guide surfacing, reload
+status) and is the check for the failures that regress silently in production. Start the service, then:
+
+```bash
+AEGIS_URL=http://127.0.0.1:8000 python3 tests/test_api.py                 # light, ~0.1s
+AEGIS_URL=http://127.0.0.1:8000 AEGIS_ROUNDTRIP=1 python3 tests/test_api.py  # heavy: real start/grade/stop + restart recovery (minutes)
+```
+
+It is stdlib-only (no pytest). The heavy cases need docker + containerlab and are opt-in via
+`AEGIS_ROUNDTRIP=1` so a bare `git clone` without containers still runs the light suite.
+
 **CI does not run steps 4–22 yet.** Adding them means a `ci.yml` change, and this repo's automation token
 has no `workflow` scope — GitHub answers `404` to a write under `.github/workflows/` with this token
 (re-measured 2026-11-03; re-confirmed 2026-11-05, `x-oauth-scopes` = `delete:packages, repo,

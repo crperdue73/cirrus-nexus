@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""AEGIS product regression checks -- stdlib only, no pytest, no new deps.
+
+Run:  python3 tests/test_api.py              (uses AEGIS_URL, default http://127.0.0.1:8000)
+      AEGIS_URL=http://127.0.0.1:8000 python3 tests/test_api.py
+
+WHY stdlib unittest: the backend has no test suite and requirements.txt is
+runtime-only (fastapi/uvicorn/pyyaml). pytest is not installed and must not be a
+silent new dependency. These checks hit the LIVE product the way a caller does,
+so a regression in the API contract fails here, not in a student's browser.
+
+These are the checks that, if they regress, fail SILENTLY in production:
+  - a lab that loads but ships no guide (the 'Lab Guide' 404 class)
+  - /api/labs changing shape / dropping labs
+  - /api/labs/reload no longer reporting skips/missing-guides
+
+Kept intentionally small. Add a case only for a real, previously-broken behavior.
+"""
+import json
+import os
+import sys
+import unittest
+import urllib.request
+import urllib.error
+
+BASE = os.environ.get("AEGIS_URL", "http://127.0.0.1:8000").rstrip("/")
+
+
+def _get(path):
+    with urllib.request.urlopen(BASE + path, timeout=10) as r:
+        raw = r.read().decode()
+        ctype = r.headers.get("Content-Type", "")
+        if "json" in ctype:
+            return r.status, json.loads(raw)
+        return r.status, raw  # e.g. /guide serves text/markdown
+
+def _get_text(path):
+    with urllib.request.urlopen(BASE + path, timeout=10) as r:
+        return r.status, r.read().decode()
+
+
+def _post(path):
+    req = urllib.request.Request(BASE + path, method="POST")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.status, json.loads(r.read().decode())
+
+
+class TestLabsAPI(unittest.TestCase):
+    def test_labs_endpoint_lists_labs(self):
+        status, body = _get("/api/labs")
+        self.assertEqual(status, 200)
+        self.assertIn("labs", body, "/api/labs must return a 'labs' key")
+        self.assertIsInstance(body["labs"], list)
+        # The three shipping demos must be served.
+        self.assertGreaterEqual(len(body["labs"]), 3,
+                                "expected at least the 3 demo labs to load")
+
+    def test_labs_reports_missing_guide_key(self):
+        # RUN 249 (Selina): 'missing_guide' must always be present (empty list when
+        # every lab has a guide), so a caller can trust it without a KeyError.
+        status, body = _get("/api/labs")
+        self.assertEqual(status, 200)
+        self.assertIn("missing_guide", body,
+                      "/api/labs must report 'missing_guide' (empty list is a valid answer)")
+        self.assertIsInstance(body["missing_guide"], list)
+
+    def test_every_shipping_lab_has_a_guide(self):
+        # The invariant the missing_guide surface exists to protect: the demos we
+        # actually ship must all serve a guide (else 'Lab Guide' 404s for a student).
+        status, body = _get("/api/labs")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            body.get("missing_guide", []), [],
+            "a shipped lab is missing its guide: %r" % (body.get("missing_guide"),),
+        )
+        for lab in body["labs"]:
+            st, text = _get_text("/api/labs/%s/guide" % lab["id"])
+            self.assertEqual(st, 200, "guide 404s for lab %s" % lab["id"])
+            self.assertTrue(text.strip(), "guide is empty for lab %s" % lab["id"])
+
+    def test_inlab_commands_are_readable_on_each_node(self):
+        # DEFECT FOUND LIVE 2026-12-02 (Selina): demo-03's instructions told the student to run
+        # `sr_cli 'show network-instance vlan10 bridge-table mac-learning'`. The real SR Linux
+        # switch rejects it ("Unknown token 'mac-learning'"; the path is `mac-table all`), so a
+        # student following the guide hits a parse error. Instructions are product surface.
+        #
+        # This test does the cheap half of that proof WITHOUT deploying anything: every
+        # `sr_cli '<words>'` referenced in a lab's instructions must name a valid top-level
+        # subtree of SR Linux's show tree, checked against a known-good table. It cannot prove
+        # the command returns data (that needs a live switch -- see the round-trip), but it
+        # catches an invented/misspelled token, which is how the defect got in.
+        #
+        # KNOWN_GOOD is measured from `sr_cli show ... ?` on aegis/srlinux:latest, not guessed.
+        # Extend it only with a token you have actually seen the switch accept.
+        import re
+        KNOWN_GOOD = {
+            "show network-instance": {"vlan10", "vlan20"},
+        }
+        VALID_SHOW_TREES = {"network-instance", "interface", "system", "version", "platform"}
+
+        def _bad_srl_cli(cmd):
+            m = re.match(r"sr_cli\s+'?show\s+([a-z-]+)", cmd.strip())
+            if not m:
+                return None  # not a show command we can judge cheaply
+            tree = m.group(1)
+            if tree not in VALID_SHOW_TREES:
+                return "show %s is not a valid SR Linux show subtree" % tree
+            ni = re.match(
+                r"sr_cli\s+'?show\s+network-instance\s+(\S+)\s+bridge-table\s+([a-z-]+)",
+                cmd.strip())
+            if ni:
+                if ni.group(2) not in ("mac-table", "endpoint"):
+                    return ("network-instance ... bridge-table %s is not a valid SR Linux "
+                            "option (have: mac-table, endpoint)" % ni.group(2))
+            return None
+
+        _, body = _get("/api/labs")
+        for lab in body["labs"]:
+            for text in lab.get("instructions") or []:
+                # An instruction may embed sr_cli in a sentence; find every quoted command.
+                for cmd in re.findall(r"sr_cli '[^']+'", text):
+                    why = _bad_srl_cli(cmd.lower())
+                    self.assertIsNone(
+                        why, "lab %s instructs an invalid switch command (%s): %s"
+                        % (lab["id"], why, cmd))
+
+    def test_reload_reports_status_and_count(self):
+        status, body = _post("/api/labs/reload")
+        self.assertEqual(status, 200)
+        self.assertIn("status", body)
+        self.assertIn("count", body)
+        self.assertIsInstance(body["count"], int)
+        # count must match what /api/labs actually serves (reload really rebuilt them).
+        _, labs_body = _get("/api/labs")
+        self.assertEqual(body["count"], len(labs_body["labs"]),
+                         "reload count disagrees with /api/labs")
+
+
+class TestSessionRoundTrip(unittest.TestCase):
+    """The whole lifecycle end-to-end against the LIVE product: start -> grade -> stop.
+
+    WHY this is a real check and not ceremony: every hop here has silently broken
+    before -- a failed start leaked containers, a stop returned {'status':'destroyed'}
+    while the containers kept running, a grade reported PASS on an unconfigured PC.
+    The suite asserts the two things a student's browser depends on: (1) a fresh,
+    unconfigured lab FAILS its grade (so a passing grade means something), and
+    (2) stop really tears the lab down -- session gone, no orphan containers left.
+
+    HEAVY: this deploys real containers (~1 min start). Run it deliberately, not in
+    a tight loop. Skipped unless AEGIS_ROUNDTRIP=1 so the cheap API checks stay fast.
+
+    Two tests share one lifecycle, each in its own session so a failure in one cannot
+    mask the other:
+      * test_start_fails_then_stop -- a fresh lab FAILS and stop truly tears down.
+      * test_passing_config_all_nodes_pass -- apply the correct config to EVERY node
+        and assert each grades PASS. This is the other half of 'the grader is honest':
+        it must say PASS when the work is right, not only FAIL when it is wrong. If
+        grading ever regresses to always-fail (e.g. a broken ping path or IRB check),
+        the fail-only test would never notice -- this one does.
+
+    GENERALIZED to BOTH demos (2026-12-01): the pass path runs per-lab via a config
+    table, so demo-01 (2 PCs + 1 real switch) and demo-02 (2 PCs + 2 real switches +
+    a real FRR router) are both exercised. A suite that only proved demo-01 would let
+    demo-02's distinct bits (router forwarding, second subnet, cross-router ping) rot
+    silently. A missing lab is reported as a skip with its name, not a silent pass.
+    """
+
+    # Per-lab correct config. node -> shell command run in that node's container.
+    # Switch rows only *read* (their IRB is applied by the switch's own startup
+    # commit); the command still has to succeed so a dead switch is caught here.
+    LABS = {
+        "demo-01-two-pcs-and-a-real-switch-unsolved": {
+            "pc-a": "ip addr add 10.0.1.1/24 dev eth1 && ip link set eth1 up",
+            "pc-b": "ip addr add 10.0.1.2/24 dev eth1 && ip link set eth1 up",
+            "sw1": "sr_cli 'show interface irb0' >/dev/null 2>&1 && true",
+        },
+        "demo-02-two-switches-one-router-unsolved": {
+            "pc-a": "ip addr add 10.0.1.1/24 dev eth1; ip link set eth1 up; "
+                    "ip route add 10.0.2.0/24 via 10.0.1.253",
+            "pc-b": "ip addr add 10.0.2.1/24 dev eth1; ip link set eth1 up; "
+                    "ip route add 10.0.1.0/24 via 10.0.2.253",
+            "r1": "sysctl -w net.ipv4.ip_forward=1; ip addr add 10.0.1.253/24 dev eth1; "
+                  "ip link set eth1 up; ip addr add 10.0.2.253/24 dev eth2; ip link set eth2 up",
+            "sw1": "sr_cli 'show interface irb0' >/dev/null 2>&1 && true",
+            "sw2": "sr_cli 'show interface irb0' >/dev/null 2>&1 && true",
+        },
+        # demo-03: all four hosts share 10.0.0.0/24 but are split across VLAN 10 / VLAN 20
+        # by the switch's own commit. The key assertion is NEGATIVE -- pc-a must NOT reach
+        # pc-c and pc-c must NOT reach pc-a (same subnet, other VLAN). The sw1 check only
+        # needs to read bridge-domains; the grader owns the isolation verdict.
+        "demo-03-vlan-segmentation-on-a-real-switch-unsolved": {
+            "pc-a": "ip addr add 10.0.0.1/24 dev eth1 && ip link set eth1 up",
+            "pc-b": "ip addr add 10.0.0.2/24 dev eth1 && ip link set eth1 up",
+            "pc-c": "ip addr add 10.0.0.3/24 dev eth1 && ip link set eth1 up",
+            "pc-d": "ip addr add 10.0.0.4/24 dev eth1 && ip link set eth1 up",
+            "sw1": "sr_cli 'show network-instance vlan10 bridge-table' >/dev/null 2>&1 && true",
+        },
+    }
+    # The lab the fail-path test uses (first demo, lightest to start).
+    FAIL_LAB = "demo-01-two-pcs-and-a-real-switch-unsolved"
+
+    def setUp(self):
+        if os.environ.get("AEGIS_ROUNDTRIP") != "1":
+            self.skipTest("set AEGIS_ROUNDTRIP=1 to run the (heavy) live round-trip")
+
+    # --- helpers -------------------------------------------------------------
+
+    def _docker(self, *args, timeout=30):
+        import subprocess
+        return subprocess.run(["docker"] + list(args),
+                              capture_output=True, text=True, timeout=timeout)
+
+    def _docker_names(self):
+        try:
+            return self._docker("ps", "-a", "--format", "{{.Names}}").stdout.split()
+        except Exception:
+            return None  # docker CLI unavailable: cannot assert orphans, don't lie
+
+    def _start(self, lab_id, student):
+        req = urllib.request.Request(
+            BASE + "/api/sessions/start?lab_id=%s&student_name=%s" % (lab_id, student),
+            method="POST")
+        with urllib.request.urlopen(req, timeout=240) as r:
+            return json.loads(r.read().decode())
+
+    def _grade(self, sid, node):
+        req = urllib.request.Request(
+            BASE + "/api/sessions/%s/submit?node=%s" % (sid, node), method="POST")
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return json.loads(r.read().decode())["grade"]
+
+    def _stop(self, sid):
+        req = urllib.request.Request(BASE + "/api/sessions/%s/stop" % sid, method="POST")
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return json.loads(r.read().decode())
+
+    def _assert_torn_down(self, sid):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            _get("/api/sessions/%s" % sid)
+        self.assertEqual(ctx.exception.code, 404, "session still present after stop")
+        names = self._docker_names()
+        if names is not None:
+            leftovers = [n for n in names if sid in n]
+            self.assertEqual(leftovers, [],
+                             "stop left containers behind: %r" % (leftovers,))
+
+    # --- tests ---------------------------------------------------------------
+
+    def test_start_fails_then_stop(self):
+        sid = None
+        try:
+            start = self._start(self.FAIL_LAB, "roundtrip-test")
+            sid = start["session_id"]
+            self.assertEqual(start["status"], "running")
+            self.assertIn("pc-a", start["nodes"])
+            self.assertTrue(start.get("runtime_digest"),
+                            "start must pin a runtime digest (unattributable labs are refused)")
+
+            # A brand-new, unconfigured lab must FAIL its grade. If this ever passes,
+            # the grader is broken and every real pass becomes meaningless.
+            grade = self._grade(sid, "pc-a")
+            self.assertIn(grade["status"], ("graded", "refused"))
+            self.assertFalse(grade["passed"],
+                             "an unconfigured pc-a graded PASS -- grader is vacuous")
+            self.assertTrue(grade.get("runtime_digest"),
+                            "a grade must cite the digest it was taken against")
+
+            stop = self._stop(sid)
+            self.assertEqual(stop.get("status"), "destroyed")
+            sid_done, sid = sid, None
+            self._assert_torn_down(sid_done)
+        finally:
+            if sid:
+                try:
+                    self._stop(sid)
+                except Exception:
+                    pass
+
+    def test_passing_config_all_nodes_pass(self):
+        # dad's pass condition, per lab: when the defined ping path works, the lab
+        # works. Configure every node via docker exec (the same containers ttyd
+        # exposes to a student) and assert each node PASSes. Runs per-lab as a
+        # subtest so one lab's failure doesn't hide another's result.
+        import time as _t
+        for lab_id, cfg in self.LABS.items():
+            with self.subTest(lab=lab_id):
+                sid = None
+                try:
+                    try:
+                        start = self._start(lab_id, "pass-path-test")
+                    except urllib.error.HTTPError as e:
+                        self.skipTest("lab %s not available to start (HTTP %s)"
+                                      % (lab_id, e.code))
+                    sid = start["session_id"]
+                    nodes = start["nodes"]
+
+                    for node, cmd in cfg.items():
+                        self.assertIn(node, nodes,
+                                      "lab %s is missing node %s" % (lab_id, node))
+                        r = self._docker("exec", nodes[node], "sh", "-c", cmd, timeout=60)
+                        self.assertEqual(
+                            r.returncode, 0,
+                            "configuring %s on %s failed: %s %s"
+                            % (node, lab_id, r.stdout, r.stderr))
+
+                    # Give link/ARP/route convergence a moment before ICMP checks.
+                    _t.sleep(4)
+
+                    for node in cfg:
+                        grade = self._grade(sid, node)
+                        self.assertEqual(
+                            grade["status"], "graded",
+                            "%s on %s graded %r: %r"
+                            % (node, lab_id, grade["status"], grade.get("feedback")))
+                        self.assertTrue(
+                            grade["passed"],
+                            "%s on %s should PASS with correct config but failed: %r"
+                            % (node, lab_id, grade.get("feedback")))
+
+                    stop = self._stop(sid)
+                    self.assertEqual(stop.get("status"), "destroyed")
+                    sid_done, sid = sid, None
+                    self._assert_torn_down(sid_done)
+                finally:
+                    if sid:
+                        try:
+                            self._stop(sid)
+                        except Exception:
+                            pass
+
+
+class TestSessionRecovery(unittest.TestCase):
+    """Restart recovery: reconcile_sessions() must re-adopt OUR containers, nobody else's.
+
+    WHY this is a real check and not ceremony: SESSIONS is in-memory. A crash, a
+    systemd reload, or a deploy makes the app forget every lab it deployed while the
+    clab-* containers keep running and eating the host. GET /api/sessions then reports
+    0 sessions with live containers on the box -- the product's view of reality and the
+    host's actual state diverge, and the orphans are unaddressable (cannot be listed,
+    graded, or stopped by id). reconcile_sessions() runs on startup to rebuild SESSIONS
+    from `docker ps`, gated by the `aegis.session.id` ownership label so it NEVER adopts
+    a lab we did not deploy (Ethan's lab, a hand-run lab) -- before that gate existed it
+    swept in hex-suffixed foreign labs and exposed a STOP route that tore them down.
+
+    NONE of that path had a test. It is exactly the kind of thing that rots silently:
+    nothing on a healthy run exercises it, so a regression (label not stamped, gate too
+    loose, digest not resolved) ships green and is discovered only after a real restart,
+    by a student whose lab came back as a zombie.
+
+    HEAVY: deploys a real container (~1 min start). Skipped unless AEGIS_ROUNDTRIP=1.
+
+    How 'restart' is simulated honestly: the live server is a SEPARATE process, so this
+    test cannot clear its in-memory SESSIONS. Instead it drops a container with the
+    ownership label, then runs reconcile_sessions() in a FRESH python subprocess that
+    imports the backend module (empty SESSIONS, exactly the state after a restart).
+    `docker ps` is host-wide, so the fresh process sees the same containers. The two
+    assertions that matter: (1) our labeled lab IS adopted with its real nodes, and
+    (2) an UNLABELED clab-* decoy is NOT adopted (the ownership gate).
+    """
+
+    LAB = "demo-01-two-pcs-and-a-real-switch-unsolved"
+
+    def setUp(self):
+        if os.environ.get("AEGIS_ROUNDTRIP") != "1":
+            self.skipTest("set AEGIS_ROUNDTRIP=1 to run the (heavy) live recovery test")
+
+    def _docker(self, *args, timeout=60):
+        import subprocess
+        return subprocess.run(["docker"] + list(args), capture_output=True, text=True,
+                              timeout=timeout)
+
+    def _backend_dir(self):
+        import subprocess
+        # The running unit is ExecStart=.../backend/main.py; derive it from the module.
+        # AEGIS_ROUNDTRIP tests assume they sit in the same repo as backend/.
+        here = os.path.dirname(os.path.abspath(__file__))
+        return os.path.join(os.path.dirname(here), "backend")
+
+    def _reconcile_in_fresh_process(self):
+        """Run reconcile_sessions() in a NEW python that imports the backend fresh.
+
+        Returns (adopted_count, {sid: sorted(node names)}). This is the restart:
+        empty SESSIONS, real containers on the host.
+        """
+        import subprocess
+        code = (
+            "import sys, json;"
+            "sys.path.insert(0, %r);"
+            "import main;"
+            "n = main.reconcile_sessions();"
+            "print(json.dumps({'n': n, 'sessions': "
+            "{sid: sorted(s.get('nodes', {}).keys()) for sid, s in main.SESSIONS.items()}}))"
+        ) % self._backend_dir()
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           timeout=180)
+        self.assertEqual(r.returncode, 0,
+                         "fresh-process reconcile failed: %s\n%s" % (r.stdout, r.stderr))
+        payload = json.loads(r.stdout.strip().splitlines()[-1])
+        return payload["n"], payload["sessions"]
+
+    def _start(self, lab_id, student):
+        req = urllib.request.Request(
+            BASE + "/api/sessions/start?lab_id=%s&student_name=%s" % (lab_id, student),
+            method="POST")
+        with urllib.request.urlopen(req, timeout=240) as r:
+            return json.loads(r.read().decode())
+
+    def _stop(self, sid):
+        req = urllib.request.Request(BASE + "/api/sessions/%s/stop" % sid, method="POST")
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return json.loads(r.read().decode())
+
+    def test_adopts_our_lab_and_ignores_foreign_container(self):
+        import subprocess
+        start = self._start(self.LAB, "recovery-test")
+        sid, nodes = start["session_id"], start["nodes"]
+        decoy = None
+        try:
+            # A decoy that LOOKS like a clab lab but carries no ownership label -- the
+            # shape of a hand-run / another agent's lab. Reconcile must leave it alone.
+            decoy = "clab-recoverydecoy-%s-pc-x" % ("deadbeef")
+            self._docker("run", "-d", "--name", decoy, "--network", "none",
+                         "alpine", "sleep", "300")
+
+            adopted, sessions = self._reconcile_in_fresh_process()
+
+            # (1) OUR labeled lab is re-adopted with the same nodes it was started with.
+            self.assertIn(sid, sessions,
+                          "restart did not re-adopt our own lab %s (adopted=%r); a live "
+                          "container would become an unaddressable orphan" % (sid, adopted))
+            self.assertEqual(sorted(nodes.keys()), sessions[sid],
+                             "reconciled node set diverged from the deployed node set")
+
+            # (2) The unlabeled decoy was NOT adopted (the ownership gate held).
+            self.assertNotIn("deadbeef", sessions,
+                             "reconcile adopted an UNLABELED container (ownership gate "
+                             "regressed) -- it would expose a STOP route to a foreign lab")
+        finally:
+            if decoy:
+                self._docker("rm", "-f", decoy)
+            try:
+                self._stop(sid)
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    try:
+        _get("/api/labs")
+    except urllib.error.URLError as e:
+        sys.exit("aegis API not reachable at %s (%s); start the service first" % (BASE, e))
+    unittest.main(verbosity=2)
