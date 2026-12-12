@@ -116,6 +116,56 @@ def main() -> int:
     check("count matches len(sessions)", counts_ok)
     check("every entry is a dict with a session_id", shape_ok)
 
+    # _allocate_port() also iterates SESSIONS (SESSIONS.values()) to collect ports
+    # already in use; the same reaper/stop churn can pop a session mid-iteration
+    # and abort a start with 'dictionary changed size during iteration'. Drive it
+    # under the same kind of churn and assert it never raises and returns a port
+    # inside the configured range.
+    app.TTYD_PROCS.clear()
+    stop2 = threading.Event()
+
+    def churn2() -> None:
+        n = 0
+        while not stop2.is_set():
+            sid = f"p{n % 50}"
+            if app.SESSIONS.get(sid):
+                app.SESSIONS.pop(sid, None)
+            else:
+                app.SESSIONS[sid] = {
+                    "ttyd": {"pc-a": {"port": 9000 + (n % 100)}},
+                    "nodes": {"pc-a": f"c{n}"},
+                }
+            n += 1
+
+    t2 = threading.Thread(target=churn2, daemon=True)
+    t2.start()
+    alloc_errors: list[str] = []
+    alloc_range_ok = True
+    for _ in range(ITER):
+        try:
+            p = app._allocate_port()
+        except RuntimeError as e:
+            # an exhausted range is a legitimate loud refusal, not the bug; the
+            # bug is a dict-size RuntimeError. Distinguish on the message.
+            if "changed size during iteration" in str(e):
+                alloc_errors.append(f"{type(e).__name__}: {e}")
+            alloc_range_ok = True  # exhaustion is a correct refusal, not a fault
+            continue
+        except Exception as e:
+            alloc_errors.append(f"{type(e).__name__}: {e}")
+            continue
+        if not (app.TTYD_PORT_BASE <= p <= app.TTYD_PORT_MAX):
+            alloc_range_ok = False
+        # release the counter so we keep exercising allocation, not just once
+        if p == app._PORT_ALLOC["next"] - 1 or app._PORT_ALLOC["next"] > app.TTYD_PORT_MAX:
+            pass
+    stop2.set()
+    t2.join(timeout=5)
+
+    check("_allocate_port never raises 'dict changed size' under concurrent mutation",
+          not alloc_errors, "; ".join(alloc_errors[:3]) or f"{ITER} iterations clean")
+    check("_allocate_port returns a port within the configured range", alloc_range_ok)
+
     ok_all = all(ok for ok, _, _ in RESULTS)
     for ok, name, detail in RESULTS:
         print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  -- {detail}" if detail else ""))

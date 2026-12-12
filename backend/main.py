@@ -1404,7 +1404,14 @@ def _allocate_port() -> int:
     looping forever if the range is exhausted. Two terminals on one socket is worse than an error.
     """
     in_use = set()
-    for _s in SESSIONS.values():
+    # Snapshot before iterating: the ghost/abandon reaper thread, and the API
+    # stop path, pop from SESSIONS concurrently (the reaper without _DEPLOY_LOCK),
+    # so a plain `SESSIONS.values()` iteration can raise 'dictionary changed size
+    # during iteration' and abort a start/reconcile. Same fault class as the
+    # list_sessions fix (2026-12-12); a port read from a point-in-time snapshot is
+    # correct — a session popped after the snapshot simply contributed its ports
+    # to nothing, which is what we want.
+    for _s in list(SESSIONS.values()):
         for _v in (_s.get("ttyd") or {}).values():
             if _v.get("port"):
                 in_use.add(int(_v["port"]))
