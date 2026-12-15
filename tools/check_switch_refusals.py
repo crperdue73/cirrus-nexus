@@ -81,6 +81,30 @@ class _Result:
         self.returncode, self.stdout, self.stderr = rc, out, err
 
 
+# The 2026-12-14 graders read PORT MEMBERSHIP as a second sr_cli call:
+#   demo-02: sr_cli --output-format json 'show network-instance mac-vrf-1 interfaces'
+#   demo-03: sr_cli --output-format json 'show network-instance vlan10|vlan20 interfaces'
+# The stub below answers those with the shipped-cfg topology (assets/sw1.cfg,
+# sw2.cfg): demo-02's mac-vrf-1 binds e1-1.0/e1-2.0/irb0.0 plus the unused e1-3.0
+# (inert per the grader); demo-03's vlan10 = e1-1.0/e1-2.0, vlan20 = e1-3.0/e1-4.0.
+_JSON_INTERFACES = {
+    "mac-vrf-1": ["ethernet-1/1.0", "ethernet-1/2.0", "irb0.0", "ethernet-1/3.0"],
+    "vlan10": ["ethernet-1/1.0", "ethernet-1/2.0"],
+    "vlan20": ["ethernet-1/3.0", "ethernet-1/4.0"],
+}
+
+
+def _json_interfaces_for(joined: str) -> str | None:
+    """Return the stubbed `show network-instance <ni> interfaces` JSON, or None."""
+    import json as _json
+    for ni, ports in _JSON_INTERFACES.items():
+        if "show network-instance %s interfaces" % ni in joined:
+            return _json.dumps({
+                "Network Interfaces": [{"Interface": p} for p in ports]
+            })
+    return None
+
+
 def make_stub(kind: str, state: str, show_output: str | None):
     """Return a `subprocess.run` replacement for one switch state.
 
@@ -110,6 +134,12 @@ def make_stub(kind: str, state: str, show_output: str | None):
             return _Result(0, show_output if show_output is not None else "", "")
         if "show network-instance summary" in joined:
             return _Result(0, show_output if show_output is not None else "", "")
+        json_ifaces = _json_interfaces_for(joined)
+        if json_ifaces is not None:
+            # The wrong-config rows must not accidentally PASS on port membership:
+            # they carry a bad IRB/VLAN summary, so the grader never reaches this
+            # read. A correct row needs the real membership JSON.
+            return _Result(0, json_ifaces, "")
         return _Result(0, "", "")
     return stub
 
