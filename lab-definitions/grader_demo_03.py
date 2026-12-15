@@ -46,6 +46,13 @@ PINGS = {
 }
 
 SWITCH_VLAN_NETS = ["vlan10", "vlan20"]
+# Expected access-port membership per VLAN (e1-1/e1-2 -> vlan10, e1-3/e1-4 -> vlan20).
+# A switch that merely NAMES the VLANs but has a port in the wrong bridge-domain is
+# misconfigured: the VLANs would not be isolated and the lab's whole point is false.
+SWITCH_VLAN_PORTS = {
+    "vlan10": ["ethernet-1/1.0", "ethernet-1/2.0"],
+    "vlan20": ["ethernet-1/3.0", "ethernet-1/4.0"],
+}
 
 ADVICE = (" Re-checking will NOT rebuild the link: restart the lab (End Lab, then Start Lab) "
           "and reconfigure.")
@@ -177,7 +184,35 @@ def _srl_vlans_ok(container):
     missing = [v for v in SWITCH_VLAN_NETS if v not in out]
     if missing:
         return False, f"missing network-instance(s): {', '.join(missing)}"
-    return True, "SR Linux switch carries bridge-domains vlan10 and vlan20"
+    # Verify port membership, not just the VLAN names: a port bound to the wrong
+    # bridge-domain breaks the isolation and must not be credited.
+    import json as _json
+    for vlan, want in SWITCH_VLAN_PORTS.items():
+        rc2, out2, err2 = _exec(
+            container,
+            "sr_cli --output-format json 'show network-instance %s interfaces' 2>&1" % vlan)
+        if rc2 == 127:
+            return False, "sr_cli not available \u2014 node is not an SR Linux switch"
+        if not out2:
+            if _switch_not_examinable(container):
+                return None, (err2 or "no output from sr_cli").strip()
+            return False, "no output from sr_cli: %s" % err2
+        try:
+            blob = _json.loads(out2)
+            entries = blob.get("Network Interfaces", []) if isinstance(blob, dict) else []
+            got = [e.get("Interface") for e in entries if isinstance(e, dict)]
+        except Exception:
+            got = [line.strip() for line in out2.splitlines()]
+        missing_ports = [p for p in want if p not in got]
+        extra_ports = [p for p in got if p.startswith("ethernet-1/") and p not in want]
+        if missing_ports or extra_ports:
+            detail = []
+            if missing_ports:
+                detail.append("%s missing port(s): %s" % (vlan, ", ".join(missing_ports)))
+            if extra_ports:
+                detail.append("%s has wrong port(s): %s" % (vlan, ", ".join(extra_ports)))
+            return False, "VLAN port membership is wrong \u2014 " + "; ".join(detail)
+    return True, "SR Linux switch carries bridge-domains vlan10 and vlan20 with correct port membership"
 
 
 def grade(session, node):
