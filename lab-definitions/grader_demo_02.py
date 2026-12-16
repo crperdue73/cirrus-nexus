@@ -119,6 +119,45 @@ def _iface_missing(container, dev):
     return rc != 0 or not out
 
 
+def _node_stopped(container):
+    """True if `container` itself is not running, so NOTHING can be read from it.
+
+    Measured 2026-12-16 (Selina): a stopped host was reported as "eth1 does not exist on
+    this node -- its link is gone (a switch or peer was stopped, or the lab was torn
+    down)" -- the link-gone story. That is the wrong story: the whole node is stopped,
+    and the honest refusal is "the node is not running". `docker exec true` is the
+    question; a stopped container answers "is not running" / "no such container".
+
+    The switch path already had this refusal (`_switch_not_examinable`); the Linux
+    hosts and the FRR router did not.
+    """
+    rc, out, err = _exec(container, "true")
+    blob = f"{out} {err}".lower()
+    if rc == 0:
+        return False
+    for phrase in ("is not running", "no such container", "container not found",
+                   "cannot exec", "is restarting", "is paused", "is dead"):
+        if phrase in blob:
+            return True
+    return False
+
+
+def _refuse_node_stopped(node, container):
+    """A refused grade whose reason is that the NODE is stopped, not its link."""
+    return {
+        "passed": False,
+        "score": 0,
+        "status": "refused",
+        "feedback": [
+            f"\u26a0\ufe0f {node}: the node is not running, so it could not be examined "
+            f"({container}). This is not a verdict about your configuration \u2014 a stopped "
+            f"node accepts no commands and cannot be reconfigured back to life. "
+            f"Restart the lab (End Lab, then Start Lab) and reconfigure."
+        ],
+        "competencies": [],
+    }
+
+
 def _refuse_missing_link(node, detail):
     """A refused grade whose reason is a MISSING LINK, not a wrong configuration."""
     return {
@@ -145,11 +184,12 @@ def _node_ip_ok(container, ip, dev, prefixlen=24):
     """
     # RUN 179: a MISSING interface is not a configuration verdict. Report it as a refusal
     # (the route renders refusals as 409 "Cannot grade") instead of "not found on <dev>".
+    if _node_stopped(container):
+        return None, "the node is not running"
     if _iface_missing(container, dev):
         return None, (f"{dev} does not exist on this node \u2014 its link is gone (a switch or "
                       f"peer was stopped, or the lab was torn down). Nothing can be read from "
-                      f"it, so this is not a verdict about your configuration."
-                      + ADVICE)
+                      f"it, so this is not a verdict about your configuration." + ADVICE)
     want = f"{ip}/{prefixlen}"
     rc, out, err = _exec(container, f"ip -j addr show {dev} 2>/dev/null || true")
     if rc == 0 and out and out.lstrip().startswith(("[", "{")):
@@ -193,6 +233,8 @@ def _route_ok(container, node):
         return True, "no route required"
     rc, out, err = _exec(container, "ip route 2>&1 || true")
     if rc != 0 or not out:
+        if _node_stopped(container):
+            return None, "the node is not running"
         if _iface_missing(container, "eth1"):
             return None, ("eth1 does not exist on this node \u2014 its link is gone. "
                           "Nothing can be read from it, so this is not a verdict "
@@ -414,6 +456,8 @@ def grade(session, node):
         for dev, ip in ROUTERS[node]:
             ok, detail = _node_ip_ok(container, ip, dev)
             if ok is None:
+                if "not running" in detail:
+                    return _refuse_node_stopped(node, container)
                 return _refuse_missing_link(node, detail)
             if ok:
                 feedback.append(f"✅ r1: {detail}")
@@ -452,6 +496,8 @@ def grade(session, node):
     score = 0.0
     ok, detail = _node_ip_ok(container, spec["ip"], spec["dev"])
     if ok is None:
+        if "not running" in detail:
+            return _refuse_node_stopped(node, container)
         return _refuse_missing_link(node, detail)
     if ok:
         feedback.append(f"✅ {node}: {detail}")
@@ -463,6 +509,8 @@ def grade(session, node):
 
     route_ok, route_detail = _route_ok(container, node)
     if route_ok is None:
+        if "not running" in route_detail:
+            return _refuse_node_stopped(node, container)
         return _refuse_missing_link(node, route_detail)
     if route_ok:
         feedback.append(f"\u2705 {node}: {route_detail}")

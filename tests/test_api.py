@@ -290,6 +290,55 @@ class TestGraderReadsWhatItCredits(unittest.TestCase):
         self.assertIn("L2 segmentation", res.get("competencies"))
         self.assertIn("Ping verification", res.get("competencies"))
 
+    def test_stopped_node_is_refused_as_stopped_not_as_a_lost_link(self):
+        # Measured 2026-12-16 (Selina): with a host's container STOPPED, all three
+        # graders answered "eth1 does not exist on this node -- its link is gone (a
+        # switch or peer was stopped, or the lab was torn down)". That is the wrong
+        # story and points the student at the switch: the node itself is stopped, and
+        # no configuration can change that. The switch path had its own refusal for
+        # this; the Linux hosts and the router did not.
+        stopped = lambda c, cmd, timeout=20: (
+            1, "", "Error response from daemon: Container xyz is not running")
+        for name, node in [("grader_demo_01_srl.py", "pc-a"),
+                           ("grader_demo_02.py", "pc-a"),
+                           ("grader_demo_02.py", "r1"),
+                           ("grader_demo_03.py", "pc-a"),
+                           ("grader_demo_03.py", "pc-c")]:
+            g = self._load(name)
+            g._exec = stopped
+            res = g.grade({"nodes": {node: "c-" + node}}, node)
+            self.assertEqual(res.get("status"), "refused", name + ":" + node)
+            fb = " ".join(res.get("feedback") or [])
+            self.assertIn("not running", fb,
+                          "%s:%s: a stopped node must say it is not running"
+                          % (name, node))
+            self.assertNotIn("link is gone", fb,
+                             "%s:%s: a stopped node must not be blamed on a lost link"
+                             % (name, node))
+            self.assertEqual(res.get("competencies"), [], name + ":" + node)
+            self.assertFalse(res.get("passed"), name + ":" + node)
+        # And the genuine link-gone case (container alive, veth gone) still reads
+        # as a lost link -- the two stories must not collapse into one.
+        def linkgone(c, cmd, timeout=20):
+            if cmd.strip() == "true":
+                return 0, "", ""
+            if "link show" in cmd:
+                return 2, "", "ip: can't find device 'eth1'"
+            if "addr show" in cmd:
+                return 2, "", 'Device "eth1" does not exist.'
+            return 0, "", ""
+        for name, node in [("grader_demo_01_srl.py", "pc-a"),
+                           ("grader_demo_02.py", "pc-a"),
+                           ("grader_demo_03.py", "pc-a")]:
+            g = self._load(name)
+            g._exec = linkgone
+            res = g.grade({"nodes": {node: "c-" + node}}, node)
+            self.assertEqual(res.get("status"), "refused", name + ":" + node)
+            fb = " ".join(res.get("feedback") or [])
+            self.assertIn("link is gone", fb,
+                          "%s:%s: a live node with a lost veth is still a lost link"
+                          % (name, node))
+
     def test_no_declared_competency_is_unmeasured(self):
         # 2026-12-16 (Selina): the lab YAMLs advertised competencies that no
         # grader ever checks -- 'Interface bring-up' (demo-01), 'Access-port
