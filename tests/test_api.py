@@ -238,6 +238,58 @@ class TestGraderReadsWhatItCredits(unittest.TestCase):
         self.assertIn("ethernet-1/4.0", detail,
                       "the failure must name the misbound port")
 
+    def test_failing_nodes_credit_no_competencies(self):
+        # Measured 2026-12-16 (Selina): the UI renders grade.competencies as
+        # "Competencies Earned" -- and every failing node came back with the
+        # FULL badge list under a red "Not yet". demo-03 pc-a with the wrong
+        # address (10.0.0.99) and pings failing scored 0.2 and still earned
+        # "L2 segmentation" off a ping that could not have proved anything
+        # (an unaddressed host cannot reach anything). A competency is a claim
+        # that a check was READ and PASSED, so a node that did not pass must
+        # carry no earned badge.
+        cases = [
+            ("grader_demo_01_srl.py", "pc-a"),
+            ("grader_demo_01_srl.py", "sw1"),
+            ("grader_demo_02.py", "pc-a"),
+            ("grader_demo_02.py", "r1"),
+            ("grader_demo_02.py", "sw1"),
+            ("grader_demo_03.py", "pc-a"),
+            ("grader_demo_03.py", "sw1"),
+        ]
+        for name, node in cases:
+            g = self._load(name)
+            # Every probe returns nothing: the node is unconfigured.
+            g._exec = lambda container, cmd, timeout=20: (0, "", "")
+            res = g.grade({"nodes": {node: "c-" + node}}, node)
+            self.assertFalse(res.get("passed"),
+                             "%s:%s unconfigured must not pass" % (name, node))
+            self.assertEqual(
+                res.get("competencies"), [],
+                "%s:%s failed (score %r) but credited %r -- a failed check "
+                "cannot earn a competency" % (name, node,
+                                              res.get("score"),
+                                              res.get("competencies")),
+            )
+        # And the negative half: the passing path must still credit its badges.
+        g3 = self._load("grader_demo_03.py")
+
+        def fake_pass(container, cmd, timeout=20):
+            if "ip link show" in cmd:
+                return 0, "2: eth1: <BROADCAST,MULTICAST,UP> mtu 1500", ""
+            if "-j addr" in cmd:
+                return 0, '[{"addr_info":[{"local":"10.0.0.1","prefixlen":24}]}]', ""
+            if "ping" in cmd:
+                if "10.0.0.2" in cmd:
+                    return 0, "2 received", ""
+                return 1, "", ""
+            return 0, "", ""
+
+        g3._exec = fake_pass
+        res = g3.grade({"nodes": {"pc-a": "c-pc-a"}}, "pc-a")
+        self.assertTrue(res.get("passed"))
+        self.assertIn("L2 segmentation", res.get("competencies"))
+        self.assertIn("Ping verification", res.get("competencies"))
+
 
 class TestSessionRoundTrip(unittest.TestCase):
     """The whole lifecycle end-to-end against the LIVE product: start -> grade -> stop.

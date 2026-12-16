@@ -286,7 +286,7 @@ def grade(session, node):
                 "feedback": [
                     f"\u274c {node}: expected real switch with vlan10 + vlan20 \u2014 {detail}"
                 ],
-                "competencies": ["VLANs / bridge-domains on a real switch"],
+                "competencies": [],
             }
         iso_ok, iso_detail = _srl_vlan_mac_isolation_ok(container)
         if iso_ok is None:
@@ -298,7 +298,7 @@ def grade(session, node):
                 "feedback": [
                     f"\u274c {node}: {iso_detail}"
                 ],
-                "competencies": ["VLANs / bridge-domains on a real switch"],
+                "competencies": [],
             }
         return {
             "passed": True,
@@ -332,6 +332,16 @@ def grade(session, node):
         feedback.append(f"\u274c {node}: expected {spec['ip']}/24 on {spec['dev']} \u2014 {detail}")
 
     passed = ok
+    # What was actually MEASURED, so a competency is credited only if its check ran
+    # and passed. Measured 2026-12-16 (Selina): a pc-a with the WRONG address
+    # (10.0.0.99) and both pings failing scored 0.2 and still read
+    # "Competencies Earned: VLANs and bridge-domains / Ping verification / L2
+    # segmentation" -- the badge showed under a red "Not yet". A negative-ping
+    # "isolation" check only measures anything when the host is addressed so it
+    # could reach anything at all; crediting it from an unconfigured host claims a
+    # reading nobody took.
+    reach_measured = reach_ok = reach_total = 0
+    iso_measured = iso_ok = False
 
     if node in PINGS:
         p = PINGS[node]
@@ -344,31 +354,52 @@ def grade(session, node):
                 reach_ok += 1
             else:
                 feedback.append(f"\u274c {node} cannot ping {target} (same VLAN \u2014 should reply)")
+        reach_measured = reach_total
         # positive reachability = 0.4
         score += 0.4 * (reach_ok / reach_total) if reach_total else 0
-        # negative reachability (isolation) = 0.2; must NOT reach the other VLAN
-        iso_ok = True
-        for target in p["must_not_reach"]:
-            good, _ = _ping_from(container, target)
-            if good:
-                feedback.append(f"\u274c {node} CAN reach {target} \u2014 the VLANs are NOT "
-                                f"isolated (same subnet + shared switch = flat L2)")
-                iso_ok = False
-            else:
-                feedback.append(f"\u2705 {node} cannot reach {target} (other VLAN \u2014 correctly "
-                                f"isolated)")
-        if iso_ok:
-            score += 0.2
+        # negative reachability (isolation) = 0.2; must NOT reach the other VLAN.
+        # A negative result only means something when the host got its address:
+        # an unaddressed host cannot reach anything (so "isolation" reads as
+        # "correct" for the wrong reason -- same defect class as 2026-09-28).
+        iso_measured = bool(ok)
+        iso_ok = False
+        if iso_measured:
+            iso_ok = True
+            for target in p["must_not_reach"]:
+                good, _ = _ping_from(container, target)
+                if good:
+                    feedback.append(f"\u274c {node} CAN reach {target} \u2014 the VLANs are NOT "
+                                    f"isolated (same subnet + shared switch = flat L2)")
+                    iso_ok = False
+                else:
+                    feedback.append(f"\u2705 {node} cannot reach {target} (other VLAN \u2014 correctly "
+                                    f"isolated)")
+            if iso_ok:
+                score += 0.2
+        else:
+            for target in p["must_not_reach"]:
+                feedback.append(f"\u26a0\ufe0f {node}: isolation not measured \u2014 no address on "
+                                f"{spec['dev']}, so a failed ping to {target} proves nothing "
+                                f"about the VLANs.")
         passed = ok and reach_ok == reach_total and iso_ok
+
+    if node in PINGS:
+        # Credited only what was measured and right.
+        creds = []
+        if ok:
+            creds.append("IP addressing within a subnet")
+        if reach_measured and reach_ok == reach_total:
+            creds.append("Ping verification")
+        if iso_measured and iso_ok:
+            creds.append("L2 segmentation")
+    else:
+        creds = ["IP addressing within a subnet"] if ok else []
 
     return {
         "passed": passed,
         "score": round(score, 3),
         "feedback": feedback,
-        "competencies": (
-            ["VLANs and bridge-domains", "Ping verification", "L2 segmentation"]
-            if node in PINGS else ["IP addressing within a subnet"]
-        ),
+        "competencies": creds,
     }
 
 

@@ -39,6 +39,13 @@ EXPECTED = {
 # Real switch: node -> expected IRB address on irb0.0
 SWITCH_IP = {"sw1": "10.0.1.254"}
 
+# sw1's access ports must be in its L2 bridge-domain (mac-vrf-1) alongside irb0.0.
+# Measured 2026-12-14 on demo-02: an IRB-only check passes a switch that has lost a
+# port from the bridge while ping is dead. Same defect class; same fix.
+SWITCH_BRIDGE_PORTS = {
+    "sw1": ["ethernet-1/1.0", "ethernet-1/2.0", "irb0.0"],
+}
+
 # From pc-a the student must reach BOTH of these (Dad's pass condition).
 PING_TARGETS = ["10.0.1.254", "10.0.1.2"]
 
@@ -241,6 +248,36 @@ def _srl_irb_ok(container, ip):
     return False, f"{ip} not found on irb0.0"
 
 
+def _srl_bridge_ok(container, node):
+    """True if the node's access ports are in the L2 bridge mac-vrf-1.
+    Returns (ok, detail); ok is None when the switch could not be examined."""
+    rc, out, err = _exec(
+        container,
+        "sr_cli --output-format json 'show network-instance mac-vrf-1 interfaces' 2>&1")
+    if rc == 127:
+        return False, "sr_cli not available \u2014 node is not an SR Linux switch"
+    if not out:
+        if _switch_not_examinable(container):
+            return None, (err or "no output from sr_cli").strip()
+        return False, f"no output from sr_cli: {err}"
+    try:
+        blob = json.loads(out)
+        entries = blob.get("Network Interfaces", []) if isinstance(blob, dict) else []
+        got = [e.get("Interface") for e in entries if isinstance(e, dict)]
+    except Exception:
+        got = [line.strip() for line in out.splitlines()]
+    want = SWITCH_BRIDGE_PORTS.get(node, [])
+    missing = [p for p in want if p not in got]
+    if missing:
+        return False, "L2 bridge mac-vrf-1 missing port(s): " + ", ".join(missing)
+    # Extra ports in the bridge are NOT a verdict: the shipped switch config
+    # (assets/sw1.cfg) deliberately binds ethernet-1/3.0 to mac-vrf-1 though
+    # no cable uses it (measured 2026-12-14 on demo-02's sw1: it is "down /
+    # subif-down"; same cfg pattern in demo-01). Only a MISSING required port
+    # breaks the lab.
+    return True, "access ports bound to mac-vrf-1"
+
+
 def grade(session, node):
     nodes = session.get("nodes", {})
     container = nodes.get(node)
@@ -258,6 +295,10 @@ def grade(session, node):
         ok, detail = _srl_irb_ok(container, ip)
         if ok is None:
             return _refuse_switch_unreadable(node, detail)
+        if ok:
+            ok, detail = _srl_bridge_ok(container, node)
+            if ok is None:
+                return _refuse_switch_unreadable(node, detail)
         return {
             "passed": ok,
             "score": 1.0 if ok else 0.0,
@@ -265,8 +306,10 @@ def grade(session, node):
                 f"✅ {node}: real SR Linux switch, {detail}" if ok
                 else f"❌ {node}: expected real switch IRB {ip}/24 — {detail}"
             ],
-            "competencies": ["Management IP on a real switch (IRB)",
-                             "L2 bridging on a real switch"],
+            "competencies": (
+                ["Management IP on a real switch (IRB)",
+                 "L2 bridging on a real switch"] if ok else []
+            ),
         }
 
     spec = EXPECTED.get(node)
@@ -321,10 +364,12 @@ def grade(session, node):
         "passed": passed,
         "score": round(score, 3),
         "feedback": feedback,
+        # Credited only when the check named ran and passed (2026-12-16, Selina):
+        # a failing node used to carry the badge under a red "Not yet".
         "competencies": (
-            ["IP addressing", "Ping verification"]
-            if node == "pc-a"
-            else ["IP addressing"]
+            (["IP addressing"] if ok else [])
+            + (["Ping verification"]
+               if node == "pc-a" and ok and reached == len(PING_TARGETS) else [])
         ),
     }
 

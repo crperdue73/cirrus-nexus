@@ -49,6 +49,15 @@ SWITCHES = {
     "sw2": "10.0.2.254",
 }
 
+# Each switch's access ports must be in its L2 bridge-domain (mac-vrf-1), alongside
+# irb0.0; a port that is not in the bridge cannot carry the lab's traffic and the
+# lab is broken even though the IRB address still reads correctly (measured 2026-12-14:
+# sw1 with ethernet-1/2.0 removed from mac-vrf-1 still graded 1.0 while ping failed).
+SWITCH_BRIDGE_PORTS = {
+    "sw1": ["ethernet-1/1.0", "ethernet-1/2.0", "irb0.0"],
+    "sw2": ["ethernet-1/1.0", "ethernet-1/2.0", "irb0.0"],
+}
+
 # Router r1: node -> list of (dev, expected ip)
 ROUTERS = {
     "r1": [("eth1", "10.0.1.253"), ("eth2", "10.0.2.253")],
@@ -60,6 +69,15 @@ END_TO_END = [
     ("pc-a", "10.0.2.1"),   # pc-a -> pc-b across the routed boundary
     ("pc-b", "10.0.1.1"),   # and back
 ]
+
+# The specific static route each student host must install (instruction line 1/2).
+# Measured 2026-12-14: a /32 host route to the far PC (not the /24) passed the
+# ping-based check, and the grader credited "Static routing" for a route nobody
+# verified. The route destination+mask is part of the lab; read it and say so.
+REQUIRED_ROUTES = {
+    "pc-a": {"dest": "10.0.2.0", "prefixlen": 24, "via": "10.0.1.253"},
+    "pc-b": {"dest": "10.0.1.0", "prefixlen": 24, "via": "10.0.2.253"},
+}
 
 # From pc-a, the student must also reach its local switch IRB and the router.
 PC_A_LOCAL_TARGETS = ["10.0.1.254", "10.0.1.253"]
@@ -164,6 +182,49 @@ def _node_ip_ok(container, ip, dev, prefixlen=24):
     return False, f"{ip} not found on {dev}"
 
 
+def _route_ok(container, node):
+    """True if the node has exactly the required static route (dest/prefix via gateway).
+
+    Reads the kernel routing table (`ip route`), not the ping. Returns (ok, detail);
+    ok is None when the table cannot be read at all (missing link / stopped node).
+    """
+    want = REQUIRED_ROUTES.get(node)
+    if not want:
+        return True, "no route required"
+    rc, out, err = _exec(container, "ip route 2>&1 || true")
+    if rc != 0 or not out:
+        if _iface_missing(container, "eth1"):
+            return None, ("eth1 does not exist on this node \u2014 its link is gone. "
+                          "Nothing can be read from it, so this is not a verdict "
+                          "about your configuration." + ADVICE)
+        return False, f"could not read the routing table: {err or 'no output'}"
+    same_dest_wrong_mask = None
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        if parts[0] == "default":
+            continue
+        if "/" in parts[0]:
+            d, plen = parts[0].split("/", 1)
+        else:
+            d, plen = parts[0], "32"
+        via = None
+        if "via" in parts:
+            i = parts.index("via")
+            if i + 1 < len(parts):
+                via = parts[i + 1]
+        if d == want["dest"]:
+            if plen == str(want["prefixlen"]) and via == want["via"]:
+                return True, f"route {want['dest']}/{want['prefixlen']} via {want['via']}"
+            same_dest_wrong_mask = f"{d}/{plen}" + (f" via {via}" if via else "")
+    if same_dest_wrong_mask:
+        return False, (f"route to {want['dest']} is {same_dest_wrong_mask}, expected "
+                       f"{want['dest']}/{want['prefixlen']} via {want['via']}")
+    return False, (f"no {want['dest']}/{want['prefixlen']} route via {want['via']} "
+                   f"(the table has: {'; '.join(l.strip() for l in out.splitlines()[:6])})")
+
+
 def _ip_forward_ok(container):
     rc, out, err = _exec(container, "cat /proc/sys/net/ipv4/ip_forward")
     if rc != 0:
@@ -228,6 +289,55 @@ def _srl_irb_ok(container, ip):
         return False, f"{ip} present but irb0.0 not reported up"
     return False, f"{ip} not found on irb0.0"
 
+
+def _srl_bridge_ok(container, node):
+    """True if the node's access ports are in the L2 bridge-domain mac-vrf-1.
+
+    Same defect class as demo-03 (measured live 2026-12-14): the IRB address can be
+    correct while a port has been removed from the bridge, in which case the lab
+    does not work. ok is None when the switch could not be examined at all.
+    Returns (ok, detail).
+    """
+    rc, out, err = _exec(
+        container,
+        "sr_cli --output-format json 'show network-instance mac-vrf-1 interfaces' 2>&1")
+    if rc == 127:
+        return False, "sr_cli not available — node is not an SR Linux switch"
+    if not out:
+        if _switch_not_examinable(container):
+            return None, (err or "no output from sr_cli").strip()
+        return False, f"no output from sr_cli: {err}"
+    try:
+        blob = json.loads(out)
+        entries = blob.get("Network Interfaces", []) if isinstance(blob, dict) else []
+        got = [e.get("Interface") for e in entries if isinstance(e, dict)]
+    except Exception:
+        got = [line.strip() for line in out.splitlines()]
+    want = SWITCH_BRIDGE_PORTS.get(node, [])
+    missing = [p for p in want if p not in got]
+    if missing:
+        return False, "L2 bridge mac-vrf-1 missing port(s): " + ", ".join(missing)
+    # Extra ports in the bridge are NOT a verdict: the shipped switch config
+    # (assets/sw1.cfg, sw2.cfg) deliberately binds ethernet-1/3.0 to mac-vrf-1
+    # though no cable uses it (measured 2026-12-14: its oper state is "down /
+    # subif-down"). Only a MISSING required port breaks the lab.
+    return True, "access ports bound to mac-vrf-1"
+
+
+def _srl_irb_ok_full(container, node, ip):
+    """IRB check + bridge membership check. Returns (ok, detail) or (None, detail)."""
+    ok, detail = _srl_irb_ok(container, ip)
+    if ok is None:
+        return None, detail
+    if not ok:
+        return False, detail
+    ok2, detail2 = _srl_bridge_ok(container, node)
+    if ok2 is None:
+        return None, detail2
+    if not ok2:
+        return False, detail2
+    return True, f"{detail}; {detail2}"
+
 def _switch_not_examinable(container):
     """True if a command cannot run in `container` at all (stopped/gone).
 
@@ -267,7 +377,7 @@ def grade(session, node):
     # --- Real switches ---------------------------------------------------
     if node in SWITCHES:
         ip = SWITCHES[node]
-        ok, detail = _srl_irb_ok(container, ip)
+        ok, detail = _srl_irb_ok_full(container, node, ip)
         if ok is None:
             return {
                 "passed": False,
@@ -292,13 +402,15 @@ def grade(session, node):
             "passed": False,
             "score": 0.0,
             "feedback": [f"❌ {node}: expected real switch IRB {ip}/24 — {detail}"],
-            "competencies": ["Switch IRB/SVI", "L2 bridging on a real switch"],
+            "competencies": [],
         }
 
     # --- Router ----------------------------------------------------------
     if node in ROUTERS:
         score = 0.0
         passed = True
+        addr_ok = True
+        fwd_ok = False
         for dev, ip in ROUTERS[node]:
             ok, detail = _node_ip_ok(container, ip, dev)
             if ok is None:
@@ -308,6 +420,7 @@ def grade(session, node):
                 score += 0.4
             else:
                 feedback.append(f"❌ r1: expected {ip}/24 on {dev} — {detail}")
+                addr_ok = False
                 passed = False
         fwd_ok, fwd_detail = _ip_forward_ok(container)
         if fwd_ok:
@@ -320,7 +433,10 @@ def grade(session, node):
             "passed": passed,
             "score": round(score, 3),
             "feedback": feedback,
-            "competencies": ["Router interface addressing", "IP forwarding"],
+            "competencies": (
+                (["Router interface addressing"] if addr_ok else [])
+                + (["IP forwarding"] if fwd_ok else [])
+            ),
         }
 
     # --- Hosts -----------------------------------------------------------
@@ -339,11 +455,20 @@ def grade(session, node):
         return _refuse_missing_link(node, detail)
     if ok:
         feedback.append(f"✅ {node}: {detail}")
-        score += 0.5
+        score += 0.4
     else:
         feedback.append(
             f"❌ {node}: expected {spec['ip']}/24 on {spec['dev']} — {detail}"
         )
+
+    route_ok, route_detail = _route_ok(container, node)
+    if route_ok is None:
+        return _refuse_missing_link(node, route_detail)
+    if route_ok:
+        feedback.append(f"\u2705 {node}: {route_detail}")
+        score += 0.2
+    else:
+        feedback.append(f"\u274c {node}: {route_detail}")
 
     # End-to-end reachability that this host must demonstrate.
     targets = []
@@ -369,16 +494,23 @@ def grade(session, node):
             feedback.append(f"❌ {node} cannot ping {label} ({target})")
 
     if targets:
-        score += 0.5 * (reached / len(targets))
-        passed = ok and reached == len(targets)
+        score += 0.4 * (reached / len(targets))
+        passed = ok and route_ok and reached == len(targets)
     else:
-        passed = ok
+        passed = ok and route_ok
 
     return {
         "passed": passed,
         "score": round(score, 3),
         "feedback": feedback,
-        "competencies": ["IP addressing", "Static routing", "Ping verification"],
+        # Credited only what was measured and right (2026-12-16, Selina): a
+        # failing node used to carry all three competency badges under a red
+        # "Not yet" -- a competency named for a check that failed.
+        "competencies": (
+            (["IP addressing"] if ok else [])
+            + (["Static routing"] if route_ok else [])
+            + (["Ping verification"] if targets and reached == len(targets) else [])
+        ),
     }
 
 
