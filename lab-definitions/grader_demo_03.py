@@ -46,6 +46,13 @@ PINGS = {
 }
 
 SWITCH_VLAN_NETS = ["vlan10", "vlan20"]
+# Expected access-port membership per VLAN (e1-1/e1-2 -> vlan10, e1-3/e1-4 -> vlan20).
+# A switch that merely NAMES the VLANs but has a port in the wrong bridge-domain is
+# misconfigured: the VLANs would not be isolated and the lab's whole point is false.
+SWITCH_VLAN_PORTS = {
+    "vlan10": ["ethernet-1/1.0", "ethernet-1/2.0"],
+    "vlan20": ["ethernet-1/3.0", "ethernet-1/4.0"],
+}
 
 ADVICE = (" Re-checking will NOT rebuild the link: restart the lab (End Lab, then Start Lab) "
           "and reconfigure.")
@@ -177,7 +184,84 @@ def _srl_vlans_ok(container):
     missing = [v for v in SWITCH_VLAN_NETS if v not in out]
     if missing:
         return False, f"missing network-instance(s): {', '.join(missing)}"
-    return True, "SR Linux switch carries bridge-domains vlan10 and vlan20"
+    # Verify port membership, not just the VLAN names: a port bound to the wrong
+    # bridge-domain breaks the isolation and must not be credited.
+    import json as _json
+    for vlan, want in SWITCH_VLAN_PORTS.items():
+        rc2, out2, err2 = _exec(
+            container,
+            "sr_cli --output-format json 'show network-instance %s interfaces' 2>&1" % vlan)
+        if rc2 == 127:
+            return False, "sr_cli not available \u2014 node is not an SR Linux switch"
+        if not out2:
+            if _switch_not_examinable(container):
+                return None, (err2 or "no output from sr_cli").strip()
+            return False, "no output from sr_cli: %s" % err2
+        try:
+            blob = _json.loads(out2)
+            entries = blob.get("Network Interfaces", []) if isinstance(blob, dict) else []
+            got = [e.get("Interface") for e in entries if isinstance(e, dict)]
+        except Exception:
+            got = [line.strip() for line in out2.splitlines()]
+        missing_ports = [p for p in want if p not in got]
+        extra_ports = [p for p in got if p.startswith("ethernet-1/") and p not in want]
+        if missing_ports or extra_ports:
+            detail = []
+            if missing_ports:
+                detail.append("%s missing port(s): %s" % (vlan, ", ".join(missing_ports)))
+            if extra_ports:
+                detail.append("%s has wrong port(s): %s" % (vlan, ", ".join(extra_ports)))
+            return False, "VLAN port membership is wrong \u2014 " + "; ".join(detail)
+    return True, "SR Linux switch carries bridge-domains vlan10 and vlan20 with correct port membership"
+
+
+def _srl_vlan_mac_isolation_ok(container):
+    """Switch-side isolation evidence: each VLAN's bridge table learns only its own ports.
+
+    Why this exists (added 2026-12-16): the port-membership check above verifies NAMES
+    and MEMBERSHIP but not that the switch's forwarding table is actually segregated.
+    A mac-vrf with a stray static-mac binding, or a mac-table that has leaked a MAC
+    across VLANs, would not be caught by membership alone. The host-side ping check
+    is the real proof; this is the switch's own account of the same fact.
+
+    SR Linux: `show network-instance <ni> bridge-table mac-table all` -> JSON has
+    Network[0]['Mac table'][*] with Address/Destination/Type. Any entry whose
+    Destination is an ethernet-1/x.y port outside the VLAN's expected set is a
+    leak. Returns (ok, detail) or (None, detail) when the table could not be read.
+    """
+    import json as _json
+    for vlan, want in SWITCH_VLAN_PORTS.items():
+        rc, out, err = _exec(
+            container,
+            "sr_cli --output-format json 'show network-instance %s bridge-table mac-table all' 2>&1" % vlan)
+        if rc == 127:
+            return False, "sr_cli not available \u2014 node is not an SR Linux switch"
+        if not out:
+            if _switch_not_examinable(container):
+                return None, (err or "no output from sr_cli").strip()
+            return False, "no output from sr_cli: %s" % err
+        try:
+            blob = _json.loads(out)
+            nets = blob.get("Network", []) if isinstance(blob, dict) else []
+            entries = []
+            for n in nets:
+                entries.extend(n.get("Mac table", []) or [])
+        except Exception:
+            return None, "mac-table output was not parseable JSON"
+        bad = []
+        for e in entries:
+            if not isinstance(e, dict):
+                continue
+            dest = e.get("Destination", "")
+            if dest.startswith("ethernet-1/") and dest not in want:
+                bad.append("%s on %s (%s)" % (e.get("Address", "?"), dest, e.get("Type", "?")))
+        if bad:
+            return False, ("%s mac-table has entries on ports outside its VLAN: %s"
+                           % (vlan, ", ".join(bad)))
+        # A mac-vrf with an IRB or a static-mac is not by itself wrong, but a
+        # static-mac is an explicit binding the student did not need; report it as
+        # a leak only when it points outside the VLAN (handled above).
+    return True, "mac-tables are VLAN-local (no cross-VLAN port entries)"
 
 
 def grade(session, node):
@@ -195,12 +279,32 @@ def grade(session, node):
         ok, detail = _srl_vlans_ok(container)
         if ok is None:
             return _refuse_switch_unreadable(node, detail)
+        if not ok:
+            return {
+                "passed": False,
+                "score": 0.0,
+                "feedback": [
+                    f"\u274c {node}: expected real switch with vlan10 + vlan20 \u2014 {detail}"
+                ],
+                "competencies": ["VLANs / bridge-domains on a real switch"],
+            }
+        iso_ok, iso_detail = _srl_vlan_mac_isolation_ok(container)
+        if iso_ok is None:
+            return _refuse_switch_unreadable(node, iso_detail)
+        if not iso_ok:
+            return {
+                "passed": False,
+                "score": 0.0,
+                "feedback": [
+                    f"\u274c {node}: {iso_detail}"
+                ],
+                "competencies": ["VLANs / bridge-domains on a real switch"],
+            }
         return {
-            "passed": ok,
-            "score": 1.0 if ok else 0.0,
+            "passed": True,
+            "score": 1.0,
             "feedback": [
-                f"\u2705 {node}: real SR Linux switch, {detail}" if ok
-                else f"\u274c {node}: expected real switch with vlan10 + vlan20 \u2014 {detail}"
+                f"\u2705 {node}: real SR Linux switch, {detail}; {iso_detail}"
             ],
             "competencies": ["VLANs / bridge-domains on a real switch"],
         }

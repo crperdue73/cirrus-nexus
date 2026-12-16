@@ -136,6 +136,109 @@ class TestLabsAPI(unittest.TestCase):
                          "reload count disagrees with /api/labs")
 
 
+class TestGraderReadsWhatItCredits(unittest.TestCase):
+    """A competency is credited only if the grader READ the thing it names.
+
+    WHY: three times on 2026-12-14 the same defect surfaced in different clothes --
+    a grader returned score 1.0 (and named a competency) while the state it
+    claimed to judge was wrong: a flat switch whose VLANs were named but whose
+    ports had been moved (demo-03), a switch whose bridge port was removed
+    (demo-02, demo-01), and a PC whose "static route" was a /32 host route
+    instead of the instructed /24 (demo-02). In every case the PING still worked,
+    so the ping-based check passed and the competency was credited for a check
+    that never happened.
+
+    These tests are static: they load the grader modules by path (no server, no
+    docker) and assert the grader carries the ground truth it needs -- the port
+    membership table and the required route -- so the checks cannot silently be
+    dropped again. The live negative tests (wrong config must FAIL) run in the
+    round-trip suite.
+    """
+    def _load(self, name):
+        import importlib.util, os
+        here = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.join(here, "..", "lab-definitions", name)
+        spec = importlib.util.spec_from_file_location("g_" + name, path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_demo02_requires_the_instructed_route(self):
+        # Measured live 2026-12-14: pc-a with 10.0.2.1/32 via 10.0.1.253 pinged
+        # pc-b fine and scored 1.0 with "Static routing" in competencies. The
+        # grader now carries REQUIRED_ROUTES and _route_ok reads `ip route`.
+        g = self._load("grader_demo_02.py")
+        self.assertTrue(hasattr(g, "REQUIRED_ROUTES"),
+                        "demo-02 grader lost REQUIRED_ROUTES: the static-route "
+                        "check regressed to ping-only")
+        self.assertTrue(hasattr(g, "_route_ok"),
+                        "demo-02 grader lost _route_ok: nothing reads the route table")
+        for node in ("pc-a", "pc-b"):
+            self.assertIn(node, g.REQUIRED_ROUTES,
+                          "demo-02 REQUIRED_ROUTES is missing %s" % node)
+            r = g.REQUIRED_ROUTES[node]
+            self.assertEqual(r["prefixlen"], 24,
+                             "%s route must be a /24, not a host route" % node)
+            self.assertIn("via", r, "%s route needs a next-hop" % node)
+
+    def test_demo01_checks_bridge_port_membership(self):
+        # Same blind spot as demo-02's switch check, fixed same day: an IRB-only
+        # check passed a switch whose port had been removed from mac-vrf-1 while
+        # ping was dead.
+        g = self._load("grader_demo_01_srl.py")
+        self.assertTrue(hasattr(g, "SWITCH_BRIDGE_PORTS"),
+                        "demo-01 grader lost SWITCH_BRIDGE_PORTS: ports are unread")
+        self.assertTrue(hasattr(g, "_srl_bridge_ok"),
+                        "demo-01 grader lost _srl_bridge_ok")
+        self.assertIn("sw1", g.SWITCH_BRIDGE_PORTS)
+
+    def test_demo03_checks_vlan_port_membership(self):
+        # demo-03's switch check must name the exact ports per VLAN; the original
+        # check only looked for VLAN NAMES and scored a flat switch 1.0.
+        g = self._load("grader_demo_03.py")
+        self.assertTrue(hasattr(g, "SWITCH_VLAN_PORTS"),
+                        "demo-03 grader lost SWITCH_VLAN_PORTS: VLAN port "
+                        "membership is unread")
+        self.assertEqual(
+            sorted(g.SWITCH_VLAN_PORTS.get("vlan10", [])),
+            ["ethernet-1/1.0", "ethernet-1/2.0"],
+            "demo-03 vlan10 port membership changed unexpectedly")
+        self.assertEqual(
+            sorted(g.SWITCH_VLAN_PORTS.get("vlan20", [])),
+            ["ethernet-1/3.0", "ethernet-1/4.0"],
+            "demo-03 vlan20 port membership changed unexpectedly")
+
+    def test_demo03_mac_table_isolation_is_a_biting_check(self):
+        # Added 2026-12-16 (Selina): port membership names which ports are in a VLAN,
+        # but not that the switch's FORWARDING TABLE is segmented. A mac-vrf with a
+        # static-mac (or a leaked learnt MAC) pointing at a port outside the VLAN
+        # is isolation broken in the same VLAN/same subnet shape as the lab -- and
+        # port membership alone would score it 1.0. The check must be able to say
+        # NO: feed it a synthetic mac-table with a cross-VLAN entry and require the
+        # failure string to name the port.
+        g = self._load("grader_demo_03.py")
+        self.assertTrue(hasattr(g, "_srl_vlan_mac_isolation_ok"),
+                        "demo-03 grader lost its mac-table isolation check")
+
+        def fake_exec(container, cmd, timeout=20):
+            if "mac-table all" in cmd:
+                # vlan10 entry landing on ethernet-1/4.0 (a vlan20 port)
+                return 0, ('{"Network": [{"Name": "vlan10", "Mac table": ['
+                           '{"Address": "AA:BB", "Destination": "ethernet-1/4.0", '
+                           '"Type": "static"}]}]}'), ""
+            return 0, "", ""
+
+        orig = g._exec
+        g._exec = fake_exec
+        try:
+            ok, detail = g._srl_vlan_mac_isolation_ok("fake-sw1")
+        finally:
+            g._exec = orig
+        self.assertFalse(ok, "a cross-VLAN mac-table entry must fail the isolation check")
+        self.assertIn("ethernet-1/4.0", detail,
+                      "the failure must name the misbound port")
+
+
 class TestSessionRoundTrip(unittest.TestCase):
     """The whole lifecycle end-to-end against the LIVE product: start -> grade -> stop.
 
