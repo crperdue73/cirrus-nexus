@@ -290,6 +290,70 @@ class TestGraderReadsWhatItCredits(unittest.TestCase):
         self.assertIn("L2 segmentation", res.get("competencies"))
         self.assertIn("Ping verification", res.get("competencies"))
 
+    def test_no_declared_competency_is_unmeasured(self):
+        # 2026-12-16 (Selina): the lab YAMLs advertised competencies that no
+        # grader ever checks -- 'Interface bring-up' (demo-01), 'Access-port
+        # VLAN assignment' (demo-03) and 'End-to-end ping and traceroute
+        # verification' (demo-02, where no grader ever runs traceroute). A
+        # student reading the lab card was promised a checked capability that
+        # nothing measured. Pin it: every competency the card CLAIMS must be
+        # a string the grader actually emits on its passing path.
+        #
+        # The claim and the grader's vocabulary are worded differently, so this
+        # pairs them by meaning and fails loudly when a claim has no partner.
+        import re as _re
+        pairs = [
+            ("srl-demo-unsolved/demo-01-two-pcs-and-a-real-switch-unsolved.yml",
+             "grader_demo_01_srl.py", [
+                 ("IP addressing on a host", "IP addressing"),
+                 ("Management IP on a switch (IRB/SVI)", "Management IP on a real switch (IRB)"),
+                 ("L2 bridging vs L3 gateway on a switch", "L2 bridging on a real switch"),
+                 ("Ping verification (host-to-switch, host-to-host)", "Ping verification"),
+             ]),
+            ("srl-demo2-unsolved/demo-02-two-switches-one-router-unsolved.yml",
+             "grader_demo_02.py", [
+                 ("IP addressing on hosts", "IP addressing"),
+                 ("L2 bridging on a real switch", "L2 bridging on a real switch"),
+                 ("Switch IRB / SVI as subnet gateway", "Switch IRB/SVI"),
+                 ("Router interface addressing and IP forwarding",
+                  "Router interface addressing"),
+                 ("Static routing to a remote subnet", "Static routing"),
+                 ("End-to-end ping verification", "Ping verification"),
+             ]),
+            ("srl-demo3-vlan/demo-03-vlan-segmentation-on-a-real-switch-unsolved.yml",
+             "grader_demo_03.py", [
+                 ("VLANs and bridge-domains on a real switch",
+                  "VLANs / bridge-domains on a real switch"),
+                 ("L2 segmentation (isolation between VLANs sharing a subnet)",
+                  "L2 segmentation"),
+                 ("IP addressing within a subnet", "IP addressing within a subnet"),
+                 ("Ping verification (positive within VLAN, negative across VLANs)",
+                  "Ping verification"),
+             ]),
+        ]
+        import os
+        here = os.path.dirname(os.path.abspath(__file__))
+        import yaml
+        for yml, grader, mapping in pairs:
+            meta = yaml.safe_load(open(os.path.join(here, "..", "lab-definitions", yml)))["metadata"]
+            claimed = list(meta.get("competencies") or [])
+            claimed_words = {c for c, _ in mapping}
+            extra = [c for c in claimed if c not in claimed_words]
+            self.assertEqual(
+                extra, [],
+                "%s declares unmeasured competency text(s): %r -- either the "
+                "grader must check it or the claim must go" % (yml, extra),
+            )
+            src = open(os.path.join(here, "..", "lab-definitions", grader)).read()
+            for claim, emitted in mapping:
+                self.assertIn(
+                    emitted, src,
+                    "%s claims %r but %s never emits %r" % (yml, claim, grader, emitted),
+                )
+            # and no traceroute-shaped promise survives: no grader runs it
+            self.assertNotIn("traceroute", src,
+                             "%s runs traceroute? then the claim can say so" % grader)
+
 
 class TestSessionRoundTrip(unittest.TestCase):
     """The whole lifecycle end-to-end against the LIVE product: start -> grade -> stop.
