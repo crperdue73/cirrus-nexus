@@ -36,7 +36,6 @@ metadata:
   competencies:
   - IP addressing on a host
   - Management IP on a switch (IRB/SVI)
-  - Interface bring-up
   - L2 bridging vs L3 gateway on a switch
   - Ping verification (host-to-switch, host-to-host)
   prerequisites: []

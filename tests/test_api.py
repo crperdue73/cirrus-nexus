@@ -208,6 +208,152 @@ class TestGraderReadsWhatItCredits(unittest.TestCase):
             ["ethernet-1/3.0", "ethernet-1/4.0"],
             "demo-03 vlan20 port membership changed unexpectedly")
 
+    def test_demo03_mac_table_isolation_is_a_biting_check(self):
+        # Added 2026-12-16 (Selina): port membership names which ports are in a VLAN,
+        # but not that the switch's FORWARDING TABLE is segmented. A mac-vrf with a
+        # static-mac (or a leaked learnt MAC) pointing at a port outside the VLAN
+        # is isolation broken in the same VLAN/same subnet shape as the lab -- and
+        # port membership alone would score it 1.0. The check must be able to say
+        # NO: feed it a synthetic mac-table with a cross-VLAN entry and require the
+        # failure string to name the port.
+        g = self._load("grader_demo_03.py")
+        self.assertTrue(hasattr(g, "_srl_vlan_mac_isolation_ok"),
+                        "demo-03 grader lost its mac-table isolation check")
+
+        def fake_exec(container, cmd, timeout=20):
+            if "mac-table all" in cmd:
+                # vlan10 entry landing on ethernet-1/4.0 (a vlan20 port)
+                return 0, ('{"Network": [{"Name": "vlan10", "Mac table": ['
+                           '{"Address": "AA:BB", "Destination": "ethernet-1/4.0", '
+                           '"Type": "static"}]}]}'), ""
+            return 0, "", ""
+
+        orig = g._exec
+        g._exec = fake_exec
+        try:
+            ok, detail = g._srl_vlan_mac_isolation_ok("fake-sw1")
+        finally:
+            g._exec = orig
+        self.assertFalse(ok, "a cross-VLAN mac-table entry must fail the isolation check")
+        self.assertIn("ethernet-1/4.0", detail,
+                      "the failure must name the misbound port")
+
+    def test_failing_nodes_credit_no_competencies(self):
+        # Measured 2026-12-16 (Selina): the UI renders grade.competencies as
+        # "Competencies Earned" -- and every failing node came back with the
+        # FULL badge list under a red "Not yet". demo-03 pc-a with the wrong
+        # address (10.0.0.99) and pings failing scored 0.2 and still earned
+        # "L2 segmentation" off a ping that could not have proved anything
+        # (an unaddressed host cannot reach anything). A competency is a claim
+        # that a check was READ and PASSED, so a node that did not pass must
+        # carry no earned badge.
+        cases = [
+            ("grader_demo_01_srl.py", "pc-a"),
+            ("grader_demo_01_srl.py", "sw1"),
+            ("grader_demo_02.py", "pc-a"),
+            ("grader_demo_02.py", "r1"),
+            ("grader_demo_02.py", "sw1"),
+            ("grader_demo_03.py", "pc-a"),
+            ("grader_demo_03.py", "sw1"),
+        ]
+        for name, node in cases:
+            g = self._load(name)
+            # Every probe returns nothing: the node is unconfigured.
+            g._exec = lambda container, cmd, timeout=20: (0, "", "")
+            res = g.grade({"nodes": {node: "c-" + node}}, node)
+            self.assertFalse(res.get("passed"),
+                             "%s:%s unconfigured must not pass" % (name, node))
+            self.assertEqual(
+                res.get("competencies"), [],
+                "%s:%s failed (score %r) but credited %r -- a failed check "
+                "cannot earn a competency" % (name, node,
+                                              res.get("score"),
+                                              res.get("competencies")),
+            )
+        # And the negative half: the passing path must still credit its badges.
+        g3 = self._load("grader_demo_03.py")
+
+        def fake_pass(container, cmd, timeout=20):
+            if "ip link show" in cmd:
+                return 0, "2: eth1: <BROADCAST,MULTICAST,UP> mtu 1500", ""
+            if "-j addr" in cmd:
+                return 0, '[{"addr_info":[{"local":"10.0.0.1","prefixlen":24}]}]', ""
+            if "ping" in cmd:
+                if "10.0.0.2" in cmd:
+                    return 0, "2 received", ""
+                return 1, "", ""
+            return 0, "", ""
+
+        g3._exec = fake_pass
+        res = g3.grade({"nodes": {"pc-a": "c-pc-a"}}, "pc-a")
+        self.assertTrue(res.get("passed"))
+        self.assertIn("L2 segmentation", res.get("competencies"))
+        self.assertIn("Ping verification", res.get("competencies"))
+
+    def test_no_declared_competency_is_unmeasured(self):
+        # 2026-12-16 (Selina): the lab YAMLs advertised competencies that no
+        # grader ever checks -- 'Interface bring-up' (demo-01), 'Access-port
+        # VLAN assignment' (demo-03) and 'End-to-end ping and traceroute
+        # verification' (demo-02, where no grader ever runs traceroute). A
+        # student reading the lab card was promised a checked capability that
+        # nothing measured. Pin it: every competency the card CLAIMS must be
+        # a string the grader actually emits on its passing path.
+        #
+        # The claim and the grader's vocabulary are worded differently, so this
+        # pairs them by meaning and fails loudly when a claim has no partner.
+        import re as _re
+        pairs = [
+            ("srl-demo-unsolved/demo-01-two-pcs-and-a-real-switch-unsolved.yml",
+             "grader_demo_01_srl.py", [
+                 ("IP addressing on a host", "IP addressing"),
+                 ("Management IP on a switch (IRB/SVI)", "Management IP on a real switch (IRB)"),
+                 ("L2 bridging vs L3 gateway on a switch", "L2 bridging on a real switch"),
+                 ("Ping verification (host-to-switch, host-to-host)", "Ping verification"),
+             ]),
+            ("srl-demo2-unsolved/demo-02-two-switches-one-router-unsolved.yml",
+             "grader_demo_02.py", [
+                 ("IP addressing on hosts", "IP addressing"),
+                 ("L2 bridging on a real switch", "L2 bridging on a real switch"),
+                 ("Switch IRB / SVI as subnet gateway", "Switch IRB/SVI"),
+                 ("Router interface addressing and IP forwarding",
+                  "Router interface addressing"),
+                 ("Static routing to a remote subnet", "Static routing"),
+                 ("End-to-end ping verification", "Ping verification"),
+             ]),
+            ("srl-demo3-vlan/demo-03-vlan-segmentation-on-a-real-switch-unsolved.yml",
+             "grader_demo_03.py", [
+                 ("VLANs and bridge-domains on a real switch",
+                  "VLANs / bridge-domains on a real switch"),
+                 ("L2 segmentation (isolation between VLANs sharing a subnet)",
+                  "L2 segmentation"),
+                 ("IP addressing within a subnet", "IP addressing within a subnet"),
+                 ("Ping verification (positive within VLAN, negative across VLANs)",
+                  "Ping verification"),
+             ]),
+        ]
+        import os
+        here = os.path.dirname(os.path.abspath(__file__))
+        import yaml
+        for yml, grader, mapping in pairs:
+            meta = yaml.safe_load(open(os.path.join(here, "..", "lab-definitions", yml)))["metadata"]
+            claimed = list(meta.get("competencies") or [])
+            claimed_words = {c for c, _ in mapping}
+            extra = [c for c in claimed if c not in claimed_words]
+            self.assertEqual(
+                extra, [],
+                "%s declares unmeasured competency text(s): %r -- either the "
+                "grader must check it or the claim must go" % (yml, extra),
+            )
+            src = open(os.path.join(here, "..", "lab-definitions", grader)).read()
+            for claim, emitted in mapping:
+                self.assertIn(
+                    emitted, src,
+                    "%s claims %r but %s never emits %r" % (yml, claim, grader, emitted),
+                )
+            # and no traceroute-shaped promise survives: no grader runs it
+            self.assertNotIn("traceroute", src,
+                             "%s runs traceroute? then the claim can say so" % grader)
+
 
 class TestSessionRoundTrip(unittest.TestCase):
     """The whole lifecycle end-to-end against the LIVE product: start -> grade -> stop.

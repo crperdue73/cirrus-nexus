@@ -56,8 +56,10 @@ ping 10.0.1.254     # sw1 (local switch)
 ping 10.0.1.253     # r1 (the router)
 ping 10.0.2.1       # pc-b across the router
 ```
-And from **PC-B**, `ping 10.0.1.1` must succeed. `traceroute -n 10.0.2.1`
-should show hop 1 = `10.0.1.253` (r1), hop 2 = `10.0.2.1` (pc-b).
+And from **PC-B**, `ping 10.0.1.1` must succeed. You can also look at the path
+yourself with `traceroute -n 10.0.2.1` (hop 1 = `10.0.1.253` r1, hop 2 =
+`10.0.2.1` pc-b) — that is a diagnostic, not a graded check: the grader reads
+the routing table and the pings, not a traceroute.
 
 ## How this lab is graded
 All five nodes are graded; the lab passes only when the whole path works:

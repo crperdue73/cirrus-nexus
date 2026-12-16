@@ -50,14 +50,14 @@ metadata:
     - 'sw1 and sw2 (SR Linux) are REAL switches; each applies its IRB (10.0.1.254 and 10.0.2.254) by its own start-up commit. If a switch rejects every commit (Unacceptable syslog configuration / log_mgr), that is a host condition, not your config — see the guide.'
     - 'From PC-A: ping 10.0.1.254 (sw1), ping 10.0.1.253 (r1), ping 10.0.2.1 (PC-B across the router). All must reply.'
     - 'From PC-B: ping 10.0.1.1 (PC-A). Must reply.'
-    - 'Verify the path: traceroute -n 10.0.2.1  -> hop 1 = 10.0.1.253 (r1), hop 2 = 10.0.2.1 (PC-B).'
+    - 'Optional diagnostic: traceroute -n 10.0.2.1 -> hop 1 = 10.0.1.253 (r1), hop 2 = 10.0.2.1 (PC-B). Not graded; the grader checks the routing table and the pings.'
   competencies:
     - IP addressing on hosts
     - L2 bridging on a real switch
     - Switch IRB / SVI as subnet gateway
     - Router interface addressing and IP forwarding
     - Static routing to a remote subnet
-    - End-to-end ping and traceroute verification
+    - End-to-end ping verification
   prerequisites: [demo-01-two-pcs-and-a-real-switch-unsolved]
 # Explicit management subnet so clab does NOT default to 172.20.20.0/24.
 # WHY (2026-12-10): a CI30 class hit 'Pool overlaps' because 172.20.20.0/24 is

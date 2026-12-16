@@ -402,13 +402,15 @@ def grade(session, node):
             "passed": False,
             "score": 0.0,
             "feedback": [f"❌ {node}: expected real switch IRB {ip}/24 — {detail}"],
-            "competencies": ["Switch IRB/SVI", "L2 bridging on a real switch"],
+            "competencies": [],
         }
 
     # --- Router ----------------------------------------------------------
     if node in ROUTERS:
         score = 0.0
         passed = True
+        addr_ok = True
+        fwd_ok = False
         for dev, ip in ROUTERS[node]:
             ok, detail = _node_ip_ok(container, ip, dev)
             if ok is None:
@@ -418,6 +420,7 @@ def grade(session, node):
                 score += 0.4
             else:
                 feedback.append(f"❌ r1: expected {ip}/24 on {dev} — {detail}")
+                addr_ok = False
                 passed = False
         fwd_ok, fwd_detail = _ip_forward_ok(container)
         if fwd_ok:
@@ -430,7 +433,10 @@ def grade(session, node):
             "passed": passed,
             "score": round(score, 3),
             "feedback": feedback,
-            "competencies": ["Router interface addressing", "IP forwarding"],
+            "competencies": (
+                (["Router interface addressing"] if addr_ok else [])
+                + (["IP forwarding"] if fwd_ok else [])
+            ),
         }
 
     # --- Hosts -----------------------------------------------------------
@@ -497,7 +503,14 @@ def grade(session, node):
         "passed": passed,
         "score": round(score, 3),
         "feedback": feedback,
-        "competencies": ["IP addressing", "Static routing", "Ping verification"],
+        # Credited only what was measured and right (2026-12-16, Selina): a
+        # failing node used to carry all three competency badges under a red
+        # "Not yet" -- a competency named for a check that failed.
+        "competencies": (
+            (["IP addressing"] if ok else [])
+            + (["Static routing"] if route_ok else [])
+            + (["Ping verification"] if targets and reached == len(targets) else [])
+        ),
     }
 
 

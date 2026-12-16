@@ -306,8 +306,10 @@ def grade(session, node):
                 f"✅ {node}: real SR Linux switch, {detail}" if ok
                 else f"❌ {node}: expected real switch IRB {ip}/24 — {detail}"
             ],
-            "competencies": ["Management IP on a real switch (IRB)",
-                             "L2 bridging on a real switch"],
+            "competencies": (
+                ["Management IP on a real switch (IRB)",
+                 "L2 bridging on a real switch"] if ok else []
+            ),
         }
 
     spec = EXPECTED.get(node)
@@ -362,10 +364,12 @@ def grade(session, node):
         "passed": passed,
         "score": round(score, 3),
         "feedback": feedback,
+        # Credited only when the check named ran and passed (2026-12-16, Selina):
+        # a failing node used to carry the badge under a red "Not yet".
         "competencies": (
-            ["IP addressing", "Ping verification"]
-            if node == "pc-a"
-            else ["IP addressing"]
+            (["IP addressing"] if ok else [])
+            + (["Ping verification"]
+               if node == "pc-a" and ok and reached == len(PING_TARGETS) else [])
         ),
     }
 

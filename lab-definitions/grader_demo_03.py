@@ -215,6 +215,55 @@ def _srl_vlans_ok(container):
     return True, "SR Linux switch carries bridge-domains vlan10 and vlan20 with correct port membership"
 
 
+def _srl_vlan_mac_isolation_ok(container):
+    """Switch-side isolation evidence: each VLAN's bridge table learns only its own ports.
+
+    Why this exists (added 2026-12-16): the port-membership check above verifies NAMES
+    and MEMBERSHIP but not that the switch's forwarding table is actually segregated.
+    A mac-vrf with a stray static-mac binding, or a mac-table that has leaked a MAC
+    across VLANs, would not be caught by membership alone. The host-side ping check
+    is the real proof; this is the switch's own account of the same fact.
+
+    SR Linux: `show network-instance <ni> bridge-table mac-table all` -> JSON has
+    Network[0]['Mac table'][*] with Address/Destination/Type. Any entry whose
+    Destination is an ethernet-1/x.y port outside the VLAN's expected set is a
+    leak. Returns (ok, detail) or (None, detail) when the table could not be read.
+    """
+    import json as _json
+    for vlan, want in SWITCH_VLAN_PORTS.items():
+        rc, out, err = _exec(
+            container,
+            "sr_cli --output-format json 'show network-instance %s bridge-table mac-table all' 2>&1" % vlan)
+        if rc == 127:
+            return False, "sr_cli not available \u2014 node is not an SR Linux switch"
+        if not out:
+            if _switch_not_examinable(container):
+                return None, (err or "no output from sr_cli").strip()
+            return False, "no output from sr_cli: %s" % err
+        try:
+            blob = _json.loads(out)
+            nets = blob.get("Network", []) if isinstance(blob, dict) else []
+            entries = []
+            for n in nets:
+                entries.extend(n.get("Mac table", []) or [])
+        except Exception:
+            return None, "mac-table output was not parseable JSON"
+        bad = []
+        for e in entries:
+            if not isinstance(e, dict):
+                continue
+            dest = e.get("Destination", "")
+            if dest.startswith("ethernet-1/") and dest not in want:
+                bad.append("%s on %s (%s)" % (e.get("Address", "?"), dest, e.get("Type", "?")))
+        if bad:
+            return False, ("%s mac-table has entries on ports outside its VLAN: %s"
+                           % (vlan, ", ".join(bad)))
+        # A mac-vrf with an IRB or a static-mac is not by itself wrong, but a
+        # static-mac is an explicit binding the student did not need; report it as
+        # a leak only when it points outside the VLAN (handled above).
+    return True, "mac-tables are VLAN-local (no cross-VLAN port entries)"
+
+
 def grade(session, node):
     nodes = session.get("nodes", {})
     container = nodes.get(node)
@@ -230,12 +279,32 @@ def grade(session, node):
         ok, detail = _srl_vlans_ok(container)
         if ok is None:
             return _refuse_switch_unreadable(node, detail)
+        if not ok:
+            return {
+                "passed": False,
+                "score": 0.0,
+                "feedback": [
+                    f"\u274c {node}: expected real switch with vlan10 + vlan20 \u2014 {detail}"
+                ],
+                "competencies": [],
+            }
+        iso_ok, iso_detail = _srl_vlan_mac_isolation_ok(container)
+        if iso_ok is None:
+            return _refuse_switch_unreadable(node, iso_detail)
+        if not iso_ok:
+            return {
+                "passed": False,
+                "score": 0.0,
+                "feedback": [
+                    f"\u274c {node}: {iso_detail}"
+                ],
+                "competencies": [],
+            }
         return {
-            "passed": ok,
-            "score": 1.0 if ok else 0.0,
+            "passed": True,
+            "score": 1.0,
             "feedback": [
-                f"\u2705 {node}: real SR Linux switch, {detail}" if ok
-                else f"\u274c {node}: expected real switch with vlan10 + vlan20 \u2014 {detail}"
+                f"\u2705 {node}: real SR Linux switch, {detail}; {iso_detail}"
             ],
             "competencies": ["VLANs / bridge-domains on a real switch"],
         }
@@ -263,6 +332,16 @@ def grade(session, node):
         feedback.append(f"\u274c {node}: expected {spec['ip']}/24 on {spec['dev']} \u2014 {detail}")
 
     passed = ok
+    # What was actually MEASURED, so a competency is credited only if its check ran
+    # and passed. Measured 2026-12-16 (Selina): a pc-a with the WRONG address
+    # (10.0.0.99) and both pings failing scored 0.2 and still read
+    # "Competencies Earned: VLANs and bridge-domains / Ping verification / L2
+    # segmentation" -- the badge showed under a red "Not yet". A negative-ping
+    # "isolation" check only measures anything when the host is addressed so it
+    # could reach anything at all; crediting it from an unconfigured host claims a
+    # reading nobody took.
+    reach_measured = reach_ok = reach_total = 0
+    iso_measured = iso_ok = False
 
     if node in PINGS:
         p = PINGS[node]
@@ -275,31 +354,52 @@ def grade(session, node):
                 reach_ok += 1
             else:
                 feedback.append(f"\u274c {node} cannot ping {target} (same VLAN \u2014 should reply)")
+        reach_measured = reach_total
         # positive reachability = 0.4
         score += 0.4 * (reach_ok / reach_total) if reach_total else 0
-        # negative reachability (isolation) = 0.2; must NOT reach the other VLAN
-        iso_ok = True
-        for target in p["must_not_reach"]:
-            good, _ = _ping_from(container, target)
-            if good:
-                feedback.append(f"\u274c {node} CAN reach {target} \u2014 the VLANs are NOT "
-                                f"isolated (same subnet + shared switch = flat L2)")
-                iso_ok = False
-            else:
-                feedback.append(f"\u2705 {node} cannot reach {target} (other VLAN \u2014 correctly "
-                                f"isolated)")
-        if iso_ok:
-            score += 0.2
+        # negative reachability (isolation) = 0.2; must NOT reach the other VLAN.
+        # A negative result only means something when the host got its address:
+        # an unaddressed host cannot reach anything (so "isolation" reads as
+        # "correct" for the wrong reason -- same defect class as 2026-09-28).
+        iso_measured = bool(ok)
+        iso_ok = False
+        if iso_measured:
+            iso_ok = True
+            for target in p["must_not_reach"]:
+                good, _ = _ping_from(container, target)
+                if good:
+                    feedback.append(f"\u274c {node} CAN reach {target} \u2014 the VLANs are NOT "
+                                    f"isolated (same subnet + shared switch = flat L2)")
+                    iso_ok = False
+                else:
+                    feedback.append(f"\u2705 {node} cannot reach {target} (other VLAN \u2014 correctly "
+                                    f"isolated)")
+            if iso_ok:
+                score += 0.2
+        else:
+            for target in p["must_not_reach"]:
+                feedback.append(f"\u26a0\ufe0f {node}: isolation not measured \u2014 no address on "
+                                f"{spec['dev']}, so a failed ping to {target} proves nothing "
+                                f"about the VLANs.")
         passed = ok and reach_ok == reach_total and iso_ok
+
+    if node in PINGS:
+        # Credited only what was measured and right.
+        creds = []
+        if ok:
+            creds.append("IP addressing within a subnet")
+        if reach_measured and reach_ok == reach_total:
+            creds.append("Ping verification")
+        if iso_measured and iso_ok:
+            creds.append("L2 segmentation")
+    else:
+        creds = ["IP addressing within a subnet"] if ok else []
 
     return {
         "passed": passed,
         "score": round(score, 3),
         "feedback": feedback,
-        "competencies": (
-            ["VLANs and bridge-domains", "Ping verification", "L2 segmentation"]
-            if node in PINGS else ["IP addressing within a subnet"]
-        ),
+        "competencies": creds,
     }
 
 
