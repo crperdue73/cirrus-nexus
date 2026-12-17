@@ -379,6 +379,21 @@ class TestGraderReadsWhatItCredits(unittest.TestCase):
                  ("Ping verification (positive within VLAN, negative across VLANs)",
                   "Ping verification"),
              ]),
+            # demo-04 (trunking): the first lab that asks the student to CONFIGURE THE
+            # SWITCH. Its two switch-side competencies are emitted on the switch PASS
+            # path, and its three host-side ones on the host PASS paths.
+            ("srl-demo4-trunk/demo-04-trunk-and-vlan-carriage-unsolved.yml",
+             "grader_demo_04.py", [
+                 ("802.1Q tagging and trunk sub-interfaces",
+                  "802.1Q tagging and trunk sub-interfaces"),
+                 ("Trunking between two switches (both ends configured)",
+                  "Trunking between two switches (both ends configured)"),
+                 ("L2 segmentation (isolation between VLANs sharing a subnet)",
+                  "L2 segmentation"),
+                 ("Ping verification (positive within VLAN, negative across VLANs)",
+                  "Ping verification"),
+                 ("IP addressing within a subnet", "IP addressing within a subnet"),
+             ]),
         ]
         import os
         here = os.path.dirname(os.path.abspath(__file__))
@@ -462,6 +477,44 @@ class TestSessionRoundTrip(unittest.TestCase):
             "pc-c": "ip addr add 10.0.0.3/24 dev eth1 && ip link set eth1 up",
             "pc-d": "ip addr add 10.0.0.4/24 dev eth1 && ip link set eth1 up",
             "sw1": "sr_cli 'show network-instance vlan10 bridge-table' >/dev/null 2>&1 && true",
+        },
+        # demo-04: the first lab whose correct config includes SWITCH commands. Both
+        # switches need vlan-tagging on ethernet-1/5 plus a tagged sub-interface per
+        # VLAN bound to vlan10 / vlan20; the hosts just need addresses. Measured live
+        # 2026-12-17: the trunk path carries VLAN 10 and VLAN 20 across and keeps the
+        # two VLANs isolated. (vlan-tagging is NOT optional -- SR Linux refuses to
+        # commit a vlan-id encap on a parent that has not enabled it.)
+        "demo-04-trunk-and-vlan-carriage-unsolved": {
+            "pc-a": "ip addr add 10.0.10.1/24 dev eth1 && ip link set eth1 up",
+            "pc-b": "ip addr add 10.0.10.2/24 dev eth1 && ip link set eth1 up",
+            "pc-c": "ip addr add 10.0.20.1/24 dev eth1 && ip link set eth1 up",
+            "pc-d": "ip addr add 10.0.20.2/24 dev eth1 && ip link set eth1 up",
+            "sw1": "sr_cli -d <<'EOF'\n"
+                   "enter candidate\n"
+                   "set / interface ethernet-1/5 vlan-tagging true\n"
+                   "set / interface ethernet-1/5 subinterface 10 type bridged\n"
+                   "set / interface ethernet-1/5 subinterface 10 admin-state enable\n"
+                   "set / interface ethernet-1/5 subinterface 10 vlan encap single-tagged vlan-id 10\n"
+                   "set / network-instance vlan10 interface ethernet-1/5.10\n"
+                   "set / interface ethernet-1/5 subinterface 20 type bridged\n"
+                   "set / interface ethernet-1/5 subinterface 20 admin-state enable\n"
+                   "set / interface ethernet-1/5 subinterface 20 vlan encap single-tagged vlan-id 20\n"
+                   "set / network-instance vlan20 interface ethernet-1/5.20\n"
+                   "commit now\n"
+                   "EOF\n",
+            "sw2": "sr_cli -d <<'EOF'\n"
+                   "enter candidate\n"
+                   "set / interface ethernet-1/5 vlan-tagging true\n"
+                   "set / interface ethernet-1/5 subinterface 10 type bridged\n"
+                   "set / interface ethernet-1/5 subinterface 10 admin-state enable\n"
+                   "set / interface ethernet-1/5 subinterface 10 vlan encap single-tagged vlan-id 10\n"
+                   "set / network-instance vlan10 interface ethernet-1/5.10\n"
+                   "set / interface ethernet-1/5 subinterface 20 type bridged\n"
+                   "set / interface ethernet-1/5 subinterface 20 admin-state enable\n"
+                   "set / interface ethernet-1/5 subinterface 20 vlan encap single-tagged vlan-id 20\n"
+                   "set / network-instance vlan20 interface ethernet-1/5.20\n"
+                   "commit now\n"
+                   "EOF\n",
         },
     }
     # The lab the fail-path test uses (first demo, lightest to start).

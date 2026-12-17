@@ -31,12 +31,14 @@ disabled in the shipped substrate on purpose. If you need them, this isn't the t
 
 ## The shipping labs
 
-This release ships exactly **two** labs. Both use **Nokia SR Linux** switches.
+This release ships **four** labs. All use **Nokia SR Linux** switches.
 
 | Lab | ID | Topology | Difficulty | Time | Guide |
 |-----|----|----------|-----------|------|-------|
 | **Demo 1 — Two PCs and a Real Switch** | `demo-01-two-pcs-and-a-real-switch-unsolved` | 2 Alpine PCs + 1 SR Linux switch, bridged | Beginner | 25 min | [guide](lab-definitions/srl-demo-unsolved/demo-01-two-pcs-and-a-real-switch-unsolved.md) |
 | **Demo 2 — Two Switches and One Router** | `demo-02-two-switches-one-router-unsolved` | 2 Alpine PCs + 2 SR Linux switches + 1 FRR router, routed | Intermediate | 35 min | [guide](lab-definitions/srl-demo2-unsolved/demo-02-two-switches-one-router-unsolved.md) |
+| **Demo 3 — VLAN Segmentation on a Real Switch** | `demo-03-vlan-segmentation-on-a-real-switch-unsolved` | 4 Alpine PCs + 1 SR Linux switch, two VLANs sharing a subnet | Beginner | 30 min | [guide](lab-definitions/srl-demo3-vlan/demo-03-vlan-segmentation-on-a-real-switch-unsolved.md) |
+| **Demo 4 — Trunking: Carry Two VLANs Between Two Switches** | `demo-04-trunk-and-vlan-carriage-unsolved` | 4 Alpine PCs + 2 SR Linux switches joined by one inter-switch link (trunk) | Intermediate | 40 min | [guide](lab-definitions/srl-demo4-trunk/demo-04-trunk-and-vlan-carriage-unsolved.md) |
 
 Each lab is a YAML topology plus a Markdown **student guide** (objective, topology, step-by-step
 instructions) in the same directory, alongside its Python grader. The guides linked above are the ones

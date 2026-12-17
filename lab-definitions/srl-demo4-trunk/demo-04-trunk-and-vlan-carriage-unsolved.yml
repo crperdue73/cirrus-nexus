@@ -1,0 +1,117 @@
+# =============================================================================
+# AEGIS — DEMO LAB 04: Trunking — Carrying Two VLANs Between Two Switches
+# =============================================================================
+# The first demo lab that asks the student to CONFIGURE THE SWITCH.
+#
+#   pc-a (VLAN 10) ── e1-1 [sw1] e1-5 ══ trunk ══ e1-5 [sw2] e1-1 ── pc-b (VLAN 10)
+#   pc-c (VLAN 20) ── e1-2 [sw1]                [sw2] e1-2 ── pc-d (VLAN 20)
+#
+# Design (mirrors demo-03, which is the access-port half of the same story):
+#   - sw1 is pre-built: vlan10 carries e1-1 (pc-a), vlan20 carries e1-2 (pc-c):
+#     the access half, exactly as demo-03 teaches it.
+#   - sw2 is pre-built the same way: vlan10 carries e1-1 (pc-b), vlan20 e1-2 (pc-d).
+#   - THE LINK BETWEEN THE TWO SWITCHES (sw1:e1-5 <-> sw2:e1-5) IS NOT IN ANY
+#     VLAN. Neither side carries vlan10 or vlan20 across it. That is the work:
+#     make the inter-switch link a TRUNK that carries BOTH VLANs as tagged
+#     sub-interfaces, on both switches.
+#
+# SR Linux trunk idiom (what the answer looks like, not shipped in the config):
+#     set / interface ethernet-1/5 subinterface 10 type bridged
+#     set / interface ethernet-1/5 subinterface 10 vlan encap untagged false
+#     set / interface ethernet-1/5 subinterface 10 vlan encap single-tagged vlan-id 10
+#     set / network-instance vlan10 interface ethernet-1/5.10
+#     (and the same for vlan 20 on subinterface 20)
+#
+# NOTE: the grader reads the switch's own config tree via sr_cli and then
+# verifies the RESULT with real pings. Both must hold: a trunk that is
+# configured but does not carry traffic fails, and traffic that somehow works
+# without the trunk does not get credited.
+# =============================================================================
+metadata:
+  course: CI-DEMO
+  id: demo-04-trunk-and-vlan-carriage-unsolved
+  validates_switch_authenticity: true
+  name: "Demo 4 (UNSOLVED) — Trunking: Carry Two VLANs Between Two Switches (SR Linux) 🖥️🔀🔀🖥️"
+  description: >
+    Two real SR Linux switches joined by one inter-switch link. Each switch already
+    serves two VLANs on its access ports: VLAN 10 and VLAN 20. The link between them
+    is in NO VLAN at all — so a host on sw1 cannot reach its twin on sw2. Your job is
+    to turn that link into a TRUNK that carries both VLANs as tagged traffic: configure
+    the tagged sub-interfaces on BOTH switches and bind them into vlan10 and vlan20.
+    Then prove it: pc-a (VLAN 10, sw1) must reach pc-b (VLAN 10, sw2), pc-c (VLAN 20,
+    sw1) must reach pc-d (VLAN 20, sw2), and the two VLANs must STILL be isolated from
+    each other across the trunk. Teaches 802.1Q tagging, trunk ports, and why a trunk
+    carries many VLANs on one physical link.
+  difficulty: Intermediate
+  duration_min: 40
+  gradeable_nodes:
+    - pc-a
+    - pc-b
+    - pc-c
+    - pc-d
+    - sw1
+    - sw2
+  grader: grader_demo_04
+  instructions:
+    - 'PC-A (VLAN 10, sw1 e1-1): ip addr add 10.0.10.1/24 dev eth1 ; ip link set eth1 up'
+    - 'PC-B (VLAN 10, sw2 e1-1): ip addr add 10.0.10.2/24 dev eth1 ; ip link set eth1 up'
+    - 'PC-C (VLAN 20, sw1 e1-2): ip addr add 10.0.20.1/24 dev eth1 ; ip link set eth1 up'
+    - 'PC-D (VLAN 20, sw2 e1-2): ip addr add 10.0.20.2/24 dev eth1 ; ip link set eth1 up'
+    - 'sw1 and sw2 are REAL SR Linux switches. Their access ports and VLANs are applied by the switches'' own start-up commits. What is NOT configured is the inter-switch link (ethernet-1/5 on each): it is in no VLAN.'
+    - 'On sw1, make ethernet-1/5 a trunk: create tagged sub-interfaces for VLAN 10 and VLAN 20 and add each to the matching network-instance (vlan10 / vlan20).'
+    - 'Do the same on sw2. Both ends must be trunks — a trunk with one end configured carries nothing.'
+    - 'Verify: from PC-A ping 10.0.10.2 (PC-B, same VLAN 10, other switch — MUST reply) and ping 10.0.20.2 (PC-D, other VLAN — MUST NOT reply). From PC-C ping 10.0.20.2 (MUST reply) and ping 10.0.10.2 (MUST NOT reply).'
+    - 'Optional: sr_cli ''show network-instance vlan10 bridge-table mac-table all'' on each switch — each VLAN should now have learned MACs from BOTH switches.'
+  tip: 'A trunk is one physical link carrying many VLANs. On SR Linux that means a TAGGED sub-interface per VLAN on ethernet-1/5, each bound to its VLAN''s network-instance.'
+  competencies:
+    - 802.1Q tagging and trunk sub-interfaces
+    - Trunking between two switches (both ends configured)
+    - L2 segmentation (isolation between VLANs sharing a subnet)
+    - Ping verification (positive within VLAN, negative across VLANs)
+    - IP addressing within a subnet
+  prerequisites: [demo-03-vlan-segmentation-on-a-real-switch-unsolved]
+# Explicit management subnet so clab does NOT default to 172.20.20.0/24.
+# Same reason as demo-01/02/03: 172.20.20.0/24 collided with a wiki-net
+# 172.20.0.0/16 on a class deploy host (Pool overlaps). 172.31.20.0/24 is clear.
+mgmt:
+  network: clab
+  ipv4-subnet: 172.31.20.0/24
+name: aegis-demo-04-trunk
+topology:
+  nodes:
+    pc-a:
+      kind: linux
+      image: alpine:latest
+      exec:
+        - ip link set eth1 up
+    pc-b:
+      kind: linux
+      image: alpine:latest
+      exec:
+        - ip link set eth1 up
+    pc-c:
+      kind: linux
+      image: alpine:latest
+      exec:
+        - ip link set eth1 up
+    pc-d:
+      kind: linux
+      image: alpine:latest
+      exec:
+        - ip link set eth1 up
+    sw1:
+      kind: nokia_srlinux
+      image: aegis/srlinux:latest
+      type: ixr-d2l
+      startup-config: assets/sw1.cfg
+    sw2:
+      kind: nokia_srlinux
+      image: aegis/srlinux:latest
+      type: ixr-d2l
+      startup-config: assets/sw2.cfg
+  links:
+    - endpoints: ["pc-a:eth1", "sw1:e1-1"]
+    - endpoints: ["pc-c:eth1", "sw1:e1-2"]
+    - endpoints: ["pc-b:eth1", "sw2:e1-1"]
+    - endpoints: ["pc-d:eth1", "sw2:e1-2"]
+    - endpoints: ["sw1:e1-5", "sw2:e1-5"]
