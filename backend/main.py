@@ -248,6 +248,26 @@ def _container_running(name: str) -> bool:
         return False
 
 
+def _sibling_nodes_live(session: dict, node: str) -> list[str]:
+    """Names of this session's OTHER nodes whose containers are still running.
+
+    Added 2026-12-17. The pre-check below used to answer a stopped container with
+    "it usually means the lab was stopped" -- measured live on session 32fd00d3:
+    pc-b stopped, pc-a and sw1 still up, session status "running", and the student
+    was told the lab was stopped. The lab was NOT stopped; ONE node was. The two
+    are different facts and the advice differs (a single stopped container cannot
+    be revived by a grader; the lab must be restarted), so ask the rest of the lab
+    rather than guessing from one container's state.
+    """
+    live: list[str] = []
+    for other, cname in sorted((session.get("nodes") or {}).items()):
+        if other == node:
+            continue
+        if _container_running(cname):
+            live.append(other)
+    return live
+
+
 def _node_examinable(name: str) -> bool:
     """Can a grader actually LOOK at this node right now? Fails safe (unreadable -> False).
 
@@ -2048,12 +2068,24 @@ def grade_config(session_id: str, lab_id: str, node: str) -> GraderResult:
 
     container = (session.get("nodes") or {}).get(node)
     if not _container_running(container):
+        siblings = _sibling_nodes_live(session, node)
+        if siblings:
+            # ONE node's container is down; the rest of the lab is still up. Say that,
+            # not "the lab was stopped" -- measured 2026-12-17 (session 32fd00d3).
+            return _refused_result_with(
+                "Node '%s' is not running, so it could not be examined — this is not a verdict "
+                "about your configuration. The rest of the lab is still up (%s), so this is a "
+                "stopped container, not a stopped lab. A stopped container has lost its links; "
+                "starting the single container again does NOT rebuild containerlab's links, so "
+                "restart the lab (End Lab, then Start Lab) and reconfigure."
+                % (node, ", ".join(siblings))
+            )
         return _refused_result_with(
             "Node '%s' is not running, so it could not be examined — this is not a verdict "
-            "about your configuration. It usually means the lab was stopped, or the service "
-            "restarted, while this request was in flight. Restarting a single container does NOT "
-            "rebuild containerlab's links, so restart the lab (End Lab, then Start Lab) and "
-            "reconfigure."
+            "about your configuration. No node in this lab is running, which usually means the "
+            "lab was stopped, or the service restarted, while this request was in flight. "
+            "Restarting a single container does NOT rebuild containerlab's links, so restart "
+            "the lab (End Lab, then Start Lab) and reconfigure."
             % node
         )
 

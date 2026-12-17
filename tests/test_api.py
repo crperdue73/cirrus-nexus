@@ -339,6 +339,46 @@ class TestGraderReadsWhatItCredits(unittest.TestCase):
                           "%s:%s: a live node with a lost veth is still a lost link"
                           % (name, node))
 
+    def test_one_stopped_container_is_not_a_stopped_lab(self):
+        # Measured live 2026-12-17 (session 32fd00d3, demo-01): with ONLY pc-b's
+        # container stopped (pc-a and sw1 still up, session status "running",
+        # degraded_nodes []), POST /api/sessions/32fd00d3/submit?node=pc-b answered
+        # 409 with "It usually means the lab was stopped" -- the lab was NOT
+        # stopped, ONE node was. A student who reads that goes and restarts a lab
+        # that was fine, and still has a stopped container. The pre-check now asks
+        # the rest of the lab before it speaks: siblings live -> say the container
+        # stopped and the lab is up; nobody live -> the lab was stopped.
+        #
+        # Static: load the backend by path and stub _container_running (no docker).
+        import importlib.util, os
+        here = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.join(here, "..", "backend", "main.py")
+        spec = importlib.util.spec_from_file_location("aegis_main_for_test", path)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+
+        nodes = {"pc-a": "c-a", "pc-b": "c-b", "sw1": "c-sw"}
+
+        # (1) one stopped container, the rest of the lab up
+        m._container_running = lambda name: name != "c-b"
+        live = m._sibling_nodes_live({"nodes": nodes}, "pc-b")
+        self.assertEqual(sorted(live), ["pc-a", "sw1"],
+                         "siblings of a stopped node must be reported live")
+
+        # (2) the lab is down: no sibling is live, and the helper must not claim one
+        m._container_running = lambda name: False
+        self.assertEqual(m._sibling_nodes_live({"nodes": nodes}, "pc-b"), [],
+                         "a fully stopped lab must not report live siblings")
+
+        # (3) the message text separates the two facts. The branch is chosen by the
+        # helper, so asserting the helper + the two literals is what catches a
+        # regression in the wording (the sentence a student actually reads).
+        src = open(path).read()
+        self.assertIn("The rest of the lab is still up", src,
+                      "the single-stopped-container branch lost its message")
+        self.assertIn("No node in this lab is running", src,
+                      "the whole-lab-stopped branch lost its message")
+
     def test_no_declared_competency_is_unmeasured(self):
         # 2026-12-16 (Selina): the lab YAMLs advertised competencies that no
         # grader ever checks -- 'Interface bring-up' (demo-01), 'Access-port
