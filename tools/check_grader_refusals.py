@@ -84,6 +84,28 @@ STOPPED_ERR = (
 ABSENT_ERR = "Error response from daemon: No such container: {name}"
 
 
+SRCLI_BRIDGE_JSON = json.dumps({
+    "Network Interfaces": [
+        {"Interface": p}
+        for p in ["ethernet-1/1.0", "ethernet-1/2.0", "irb0.0"]
+    ]
+})
+
+
+def _bridge_json_for(cmd: str) -> str | None:
+    """The mac-vrf-1 membership JSON a running, correctly configured switch answers.
+
+    The 2026-12-14 graders read port membership as a second sr_cli call:
+      sr_cli --output-format json 'show network-instance mac-vrf-1 interfaces'
+    The IRB read alone can pass a switch whose access port dropped out of the
+    bridge, so this read is part of a real pass. This stub answers it from the
+    shipped-cfg topology (assets/sw1.cfg, sw2.cfg).
+    """
+    if "show network-instance mac-vrf-1 interfaces" in cmd:
+        return SRCLI_BRIDGE_JSON
+    return None
+
+
 class FakeDocker:
     """Answers `docker exec` / `docker inspect` as docker would, for one node state."""
 
@@ -109,8 +131,11 @@ class FakeDocker:
         elif self.state == "stopped":
             rc, err = 1, STOPPED_ERR
         else:
-            # running: answer the sr_cli read, and nothing else surprises us
-            if "sr_cli" in cmd and self.srcli is not None:
+            # running: answer the sr_cli reads, and nothing else surprises us
+            bridge = _bridge_json_for(cmd) if "sr_cli" in cmd else None
+            if bridge is not None:
+                out = bridge
+            elif "sr_cli" in cmd and self.srcli is not None:
                 out = self.srcli
             elif "sr_cli" in cmd:
                 out = ""

@@ -105,6 +105,19 @@ def _json_interfaces_for(joined: str) -> str | None:
     return None
 
 
+# demo-03 also reads the mac-table (added 2026-12-16):
+#   sr_cli --output-format json 'show network-instance <vlan> bridge-table mac-table all'
+# A correctly configured switch has no cross-VLAN port entries in its mac-tables.
+_MAC_TABLE_EMPTY = '{"Network": [{"Mac table": []}]}'
+
+
+def _mac_table_for(joined: str) -> str | None:
+    """Return the stubbed mac-table JSON for a VLAN read, or None."""
+    if "bridge-table mac-table all" in joined:
+        return _MAC_TABLE_EMPTY
+    return None
+
+
 def make_stub(kind: str, state: str, show_output: str | None):
     """Return a `subprocess.run` replacement for one switch state.
 
@@ -140,6 +153,11 @@ def make_stub(kind: str, state: str, show_output: str | None):
             # they carry a bad IRB/VLAN summary, so the grader never reaches this
             # read. A correct row needs the real membership JSON.
             return _Result(0, json_ifaces, "")
+        mac_table = _mac_table_for(joined)
+        if mac_table is not None:
+            # Reached only after a passing membership read (a wrong config is
+            # already a verdict by then), so this answers only for a correct row.
+            return _Result(0, mac_table, "")
         return _Result(0, "", "")
     return stub
 
