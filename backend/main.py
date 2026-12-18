@@ -824,6 +824,24 @@ def _lab_verdict_passed(grader, session) -> bool:
                 print(f"[lab-verdict] COVERAGE SHORTFALL for {session.get('lab_id')!r}: "
                       f"{_LAB_VERDICT_ERROR}", file=sys.stderr)
                 return None
+            # RUN 250 (2026-12-18): A REFUSAL IS NOT A VERDICT. Measured: with every container
+            # gone, all four shipped graders' grade_all() returned passed=False and a summary
+            # saying "could not be graded — ... nothing here is a verdict about your
+            # configuration", while `_lab_verdict_passed` returned plain False. False means
+            # "the lab did not pass" — a verdict on the student's config. The refusal was in
+            # the dict and the backend threw it away, so the one place that decides
+            # `submitted` could not tell "nobody looked" from "your config is wrong".
+            # Any refused node makes the lab verdict UNCOMPUTABLE (None), same as a coverage
+            # shortfall: the session stays running and the student gets the system-fault note
+            # rather than a verdict the system never measured.
+            _refused = sorted(k for k, v in (verdict.get("nodes") or {}).items()
+                              if isinstance(v, dict) and v.get("status") == "refused")
+            if _refused:
+                _LAB_VERDICT_ERROR = ("the grader refused node(s): "
+                                      + ", ".join(_refused))
+                print(f"[lab-verdict] REFUSED VERDICT for {session.get('lab_id')!r}: "
+                      f"{_LAB_VERDICT_ERROR}", file=sys.stderr)
+                return None
             return _passed
         # A grader that returns a non-dict verdict reports no node breakdown, so its coverage cannot be
         # verified here. Left as-is deliberately (both shipped graders return dicts); noted in run 226.

@@ -60,7 +60,7 @@ Problems that break the design above rather than restating it. Examples:
 CI (`.github/workflows/ci.yml`) runs four checks on every push and pull request: the backend
 byte-compiles, `install.sh` is valid shell, the tree is self-contained (a bare clone is installable,
 every shipped grader byte-compiles, no absolute developer paths), and a grep for obvious committed
-secrets. 40 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
+secrets. 41 further claim checkers — `tools/check_prerequisites.py` (the README's Prerequisites
 against `install.sh`), `tools/check_install_narrative.py` (the README's account of what `install.sh`
 installs, builds, pre-pulls and registers, against `install.sh`), `tools/check_lab_assets.py` (the
 README's per-lab startup-config copy-and-verify promise, against `install.sh` and the shipped
@@ -115,6 +115,7 @@ degraded with exactly the dead node(s) pruned, and a fully-live lab is left alon
 `tools/check_clab_mgmt_subnet.py` (a stale shared `clab` docker network on a subnet other than the lab's pinned `mgmt.ipv4-subnet` is removed before deploy so containerlab recreates it on the pinned subnet; a matching or absent network is left untouched, and a failed removal refuses the deploy rather than silently deploying onto the wrong subnet),
 `tools/check_list_sessions_snapshot.py` (GET /api/sessions snapshots `SESSIONS` before iterating, so a ghost/abandon-reaper pop in the background thread cannot raise `dictionary changed size during iteration` and 500 the request — a concurrency fault measured live 2026-12-12: a plain iteration raised while a worker thread churned the registry),
 `tools/check_lab_guide_commands.py` (a lab guide's copy-paste `sr_cli` block is a block that commits: `commit now` present, `vlan-tagging true` before any `single-tagged` sub-interface, no `vlan encap untagged false` — SR Linux rejects the literal `false` as a parse error — and the block is the same set of `set` lines `tools/e2e_labs.py` measured live, so the answer key cannot drift from the config that was proven),
+`tools/check_refused_lab_verdict.py` (a refused node must not become a lab verdict: all four shipped graders' `grade_all()` return `passed: False` on a gone lab, and `_lab_verdict_passed` read only that bool — so "nobody looked" arrived as "your config is wrong" and the session stayed `running` with no distinguishing fact. One refused node now makes the verdict `None`, the session stays `running` with the system-fault note, and a clean pass/fail keep their verdicts — the same three-state rule the docs state for coverage shortfalls),
 `tools/check_abandoned_session_reap.py` (the abandoned-session TTL classifier: a live lab whose client
 vanished mid-start and never POSTed /stop is reclaimed once inactive past the TTL, keyed off
 `last_active_at` so an actively-graded session with an old `created_at` is never reaped — the leak the

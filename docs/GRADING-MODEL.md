@@ -132,9 +132,17 @@ Before trusting `grade_all()["passed"]`, the backend checks:
    > in the conjunction. Say what your lab requires, and require it.
 2. **Identity** — each result's `node` field must equal the key it is filed under.
    A mislabelled result makes the verdict uncomputable (`RUN 227`).
+3. **Refusal** — a node whose result carries `status: "refused"` was never examined.
+   One refused node in the verdict's `nodes` map makes the lab verdict
+   uncomputable (`RUN 250`, measured 2026-12-18). The graders already returned
+   `passed: False` alongside a summary saying *"nothing here is a verdict about your
+   configuration"*; the backend read only `passed`, so "nobody looked" arrived as
+   "your config is wrong" and the session could not tell the two apart. It now
+   returns `None`: the session stays `running` and the student gets the
+   system-fault note, not a verdict nobody measured.
 
-If either fails, the verdict is `None` (see above). Both shipped graders pass both
-checks because they iterate their own declared node list and stamp each result
+If any of the three fails, the verdict is `None` (see above). Both shipped graders pass
+all three checks because they iterate their own declared node list and stamp each result
 with the node actually graded. This is why `ADDING-A-LAB.md` asks you to copy the
 `_self_identifying` decorator.
 
