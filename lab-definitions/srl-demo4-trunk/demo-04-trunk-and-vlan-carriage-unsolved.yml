@@ -16,11 +16,13 @@
 #     sub-interfaces, on both switches.
 #
 # SR Linux trunk idiom (what the answer looks like, not shipped in the config):
+#     set / interface ethernet-1/5 vlan-tagging true   # required before any tagged subif
 #     set / interface ethernet-1/5 subinterface 10 type bridged
-#     set / interface ethernet-1/5 subinterface 10 vlan encap untagged false
 #     set / interface ethernet-1/5 subinterface 10 vlan encap single-tagged vlan-id 10
 #     set / network-instance vlan10 interface ethernet-1/5.10
 #     (and the same for vlan 20 on subinterface 20)
+#     (no "vlan encap untagged false" line: that name is YANG/JSON-leaf vocabulary,
+#      not CLI syntax -- the CLI rejects the literal `false`; live-verified 2026-12-18)
 #
 # NOTE: the grader reads the switch's own config tree via sr_cli and then
 # verifies the RESULT with real pings. Both must hold: a trunk that is

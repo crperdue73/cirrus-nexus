@@ -65,24 +65,30 @@ port, and each sub-interface added to the VLAN's network-instance.
 ```
 sr_cli
 enter candidate
+# Turn on 802.1Q tagging on the port. REQUIRED: without it SR Linux refuses a
+# second sub-interface on the same port ("only allowed 1 subinterface when not
+# vlan-tagged") and the trunk never comes up.
+set / interface ethernet-1/5 vlan-tagging true
 # VLAN 10 tagged sub-interface on the trunk port
 set / interface ethernet-1/5 subinterface 10 admin-state enable
 set / interface ethernet-1/5 subinterface 10 type bridged
-set / interface ethernet-1/5 subinterface 10 vlan encap untagged false
 set / interface ethernet-1/5 subinterface 10 vlan encap single-tagged vlan-id 10
 set / network-instance vlan10 interface ethernet-1/5.10
 # VLAN 20 tagged sub-interface on the same port
 set / interface ethernet-1/5 subinterface 20 admin-state enable
 set / interface ethernet-1/5 subinterface 20 type bridged
-set / interface ethernet-1/5 subinterface 20 vlan encap untagged false
 set / interface ethernet-1/5 subinterface 20 vlan encap single-tagged vlan-id 20
 set / network-instance vlan20 interface ethernet-1/5.20
 commit now
 ```
 
+> `vlan encap single-tagged vlan-id <N>` is the whole encapsulation statement: the
+> sub-interface is tagged, so it needs no separate "untagged false" line (that name is
+> YANG/JSON-leaf vocabulary, not CLI — the CLI rejects the literal `false`).
+
 ### 3. The same trunk on sw2
 A trunk with only one end configured carries nothing. Repeat the block above on **sw2**
-(its own `sr_cli`, its own `ethernet-1/5`).
+(its own `sr_cli`, its own `ethernet-1/5`) — including the `vlan-tagging true` line.
 
 ## Verification
 A trunk is a two-ended promise; the proof is the ping crossing the link.
