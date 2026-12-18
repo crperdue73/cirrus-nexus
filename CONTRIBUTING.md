@@ -38,7 +38,7 @@ python3 tools/check_readme_badges.py          # 20. the README's badge block vs 
 python3 tools/check_adding_a_lab_doc.py       # 21. ADDING-A-LAB.md's grader contract vs the source and shipped graders — local only
 python3 tools/check_deploy_sync.py            # 22. the tree the service actually serves vs this repo — local only
 python3 tools/check_substrate_pin.py          # 23. the substrate digest the grader accepts vs the image docker has loaded — local only
-python3 tools/check_switch_refusals.py        # 24. demo-02/demo-03 stopped-or-absent switch refuses; a running one still grades — local only
+python3 tools/check_switch_refusals.py        # 24. demo-02/demo-03/demo-04 stopped-or-absent switch refuses; a running one still grades — local only
 python3 tools/check_ghost_reap_classification.py  # 25. ghost-reaper tells a dropped, a degraded and a healthy lab apart — local only
 python3 tools/check_ttyd_port_allocator.py    # 26. ttyd port allocator never reissues a live port; refuses on exhaustion — local only
 python3 tools/check_runtime_digest.py         # 27. runtime substrate digest: cites the pinned image, refuses foreign/ambiguous/unreadable — local only

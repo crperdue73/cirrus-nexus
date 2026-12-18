@@ -602,7 +602,7 @@ fails loudly instead of passing as "shipped"), and `tools/check_substrate_pin.py
 digest the grader accepts against the image docker actually has loaded (`assets/installed-image-id.txt`
 vs the live layer chain of `aegis/frr:latest`, hashed the same byte-for-byte way `install.sh` and
 `backend/main.py` hash it, so a rebuild that missed the install record is caught before a session starts
-and refuses to grade), and `tools/check_switch_refusals.py` for the demo-02/demo-03 switch paths (a
+and refuses to grade), and `tools/check_switch_refusals.py` for the demo-02/demo-03/demo-04 switch paths (a
 stopped or absent SR Linux switch is refused as `status: "refused"`, a running-but-wrong one is still a
 real configuration verdict, and a running-correct one still passes — so neither a dead switch scored red
 nor a blanket-refuse-everything regression can hide), and `tools/check_ghost_reap_classification.py` for
