@@ -497,7 +497,7 @@ platform for its two shipped labs; it is not a finished product. What that means
 | [`docs/RELEASE-NOTES-v0.1.0-draft.md`](docs/RELEASE-NOTES-v0.1.0-draft.md) | release notes for `v0.1.0` — **historical draft**; the tag exists, its GitHub Release was never published (see `v0.2.0`) |
 | [`CONFERENCE.md`](CONFERENCE.md) | booth-operator cheat sheet (install, ports, troubleshooting, reset) — **draft / not maintained**; install & lab-catalog sections corrected to this tree |
 | [`HANDOFF-2026-09-22.md`](HANDOFF-2026-09-22.md) | dated handoff note from a 2026-09-22 demo drive — **historical / not maintained**; counts and lab names in it describe a wider tree than this release (see the banner in the file) |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the ground rules, and the checks to run before pushing (four run in CI, 39 are claim checkers run by hand) |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the ground rules, and the checks to run before pushing (four run in CI, 40 are claim checkers run by hand) |
 | [`SECURITY.md`](SECURITY.md) | how to report a vulnerability privately, the threat model (unauthenticated by design), what's in scope, and the automated checks that exist (four in CI, ten by hand, and no more) |
 | [`CHANGELOG.md`](CHANGELOG.md) | what changed, newest first |
 | [`10-archive/topology-audit-2026-06-09.md`](10-archive/topology-audit-2026-06-09.md) | dated 2026-06-09 topology audit — **historical**, describes a pre-release layout (see `docs/OPERATIONS.md` → Archive). Renamed from `SUMMARY-for-Dad.md` on 2026-10-30 |
@@ -619,6 +619,11 @@ refuses the deploy rather than running on the wrong subnet), and
 `tools/check_list_sessions_snapshot.py` for GET /api/sessions under concurrent registry churn (the
 handler snapshots `SESSIONS` before iterating, so a background reaper pop cannot raise
 `dictionary changed size during iteration` and 500 a client mid-request), and
+`tools/check_lab_guide_commands.py` for the answer key a lab guide tells the student to paste (the
+`sr_cli` block is a committed candidate — `commit now` present, `vlan-tagging true` before any
+`single-tagged` sub-interface, no `vlan encap untagged false` which SR Linux rejects as a parse
+error — and it is the same set of `set` lines `tools/e2e_labs.py` measured live, so the guide cannot
+drift away from the config that was proven), and
 `tools/check_ttyd_port_allocator.py` for the ttyd port allocator (a port held by a live ttyd
 process or claimed in a session's map is never reissued, the counter wraps to base past the top,
 and a full range refuses with an error naming it — the RUN 212 bug where a rolling counter handed

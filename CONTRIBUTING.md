@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 39 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 40 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -57,6 +57,7 @@ python3 tools/check_demo_three_guide_served.py  # 39. demo-03's guide resolves t
 python3 tools/check_abandoned_session_reap.py  # 40. _classify_abandoned reclaims a live lab whose client vanished (inactive past TTL, keyed off last_active_at) and never reclaims a session being graded; last_active_at overrides created_at — local only
 python3 tools/check_clab_mgmt_subnet.py  # 41. a stale shared `clab` docker network on a different subnet is removed before deploy so containerlab recreates it on the lab's pinned mgmt subnet (matching/absent net left alone; rm failure refuses rather than deploying onto the wrong subnet) — local only
 python3 tools/check_list_sessions_snapshot.py  # 42. GET /api/sessions snapshots SESSIONS before iterating, so a reaper pop in the background thread cannot raise 'dictionary changed size during iteration' (500) mid-request — local only
+python3 tools/check_lab_guide_commands.py     # 43. a lab guide's copy-paste sr_cli block commits: vlan-tagging before tagged subifs, no `vlan encap untagged false` (CLI parse error), and the block equals the set the e2e driver measured live — local only
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 
