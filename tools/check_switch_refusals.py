@@ -10,6 +10,17 @@ of one lab pinned one copy. A regression in demo-02's copy (e.g. dropping the
 `_switch_not_examinable` fallback when the kind label is still readable but the container is
 stopped) ships green.
 
+Demo-04 (trunking, added 2026-12-17) is a THIRD copy of that shape with a different read:
+`_trunk_ok` runs `_container_kind` -> `_sr_json(show interface ethernet-1/5)` and answers
+`(None, detail)` when the switch cannot be examined, `(False, ...)` when it can. Nothing
+witnessed it. Its own rows are below (`witness_demo_04`), reading `sw1` (the trunk path).
+
+Demo-04 was written to the same contract but has a separate defect class that is NOT a
+refusal at all: e1-5 on the shipped switch is admin-UP and in NO VLAN, so a config that is
+merely missing the trunk must be a verdict, not a refusal. That is the RUNNING-wrong control
+row here — its output is a real `show interface` object with no vlan-10/vlan-20
+subinterfaces, which is exactly what the shipped cfg produces.
+
 WHAT THIS CHECKS
 ================
 For demo-02 (sw1 irb0 10.0.1.254) and demo-03 (sw1 vlan10 + vlan20) it asserts the *shape*
@@ -25,6 +36,10 @@ of the verdict across the states the switch can be in:
 
 The RUNNING-CORRECT and RUNNING-WRONG rows are the controls that matter: they prove the
 checker still grades a live switch instead of turning every non-pass into a refusal.
+
+For demo-04 the correct row is a `show interface ethernet-1/5` JSON object carrying BOTH
+tagged subinterfaces (vlan-id 10 -> vlan10, vlan-id 20 -> vlan20, both up, both bridged);
+the wrong row is the shipped-cfg answer: e1-5 present, no tagged subinterfaces at all.
 
 How the states are produced WITHOUT docker: both graders call `subprocess.run` for every
 host-side read (docker exec / docker inspect). This script swaps `subprocess.run` for a stub
@@ -94,6 +109,27 @@ _JSON_INTERFACES = {
 }
 
 
+# demo-04 reads the TRUNK, not a network-instance summary:
+#   sr_cli --output-format json 'show interface ethernet-1/5'
+# Correct = both tagged subinterfaces present, up, bridged, bound to vlan10/vlan20.
+_SRL_TRUNK_OK = {
+    "interfaces": [{
+        "name": "ethernet-1/5",
+        "subinterfaces": [
+            {"index": 10, "encapsulation": "vlan-id 10", "oper-state": "up",
+             "interface type": "bridged",
+             "network-instance": [{"name": "vlan10"}]},
+            {"index": 20, "encapsulation": "vlan-id 20", "oper-state": "up",
+             "interface type": "bridged",
+             "network-instance": [{"name": "vlan20"}]},
+        ],
+    }]
+}
+
+# Shipped cfg (assets/sw1.cfg): e1-5 is admin up and in no VLAN, so no subinterfaces.
+_SRL_TRUNK_WRONG = {"interfaces": [{"name": "ethernet-1/5", "subinterfaces": []}]}
+
+
 def _json_interfaces_for(joined: str) -> str | None:
     """Return the stubbed `show network-instance <ni> interfaces` JSON, or None."""
     import json as _json
@@ -146,6 +182,8 @@ def make_stub(kind: str, state: str, show_output: str | None):
         if "show interface irb0" in joined:
             return _Result(0, show_output if show_output is not None else "", "")
         if "show network-instance summary" in joined:
+            return _Result(0, show_output if show_output is not None else "", "")
+        if "show interface ethernet-1/5" in joined:
             return _Result(0, show_output if show_output is not None else "", "")
         json_ifaces = _json_interfaces_for(joined)
         if json_ifaces is not None:
@@ -201,9 +239,20 @@ def witness(mod_name: str, show_ok: str, wrong_output: str):
         check(f"{mod_name}/sw1/{label}", ok, detail)
 
 
+def witness_demo_04():
+    """The five-state matrix against demo-04's TRUNK read (sw1).
+
+    Same shape as `witness`, but the grader's success/failure payload is the
+    `show interface ethernet-1/5` JSON object, not an irb0 or vlan summary.
+    """
+    import json as _json
+    witness("grader_demo_04", _json.dumps(_SRL_TRUNK_OK), _json.dumps(_SRL_TRUNK_WRONG))
+
+
 def main() -> int:
     witness("grader_demo_02", SRCLI_IRB_OK, "irb0.0 is down\n  | 10.0.9.9/24 |")
     witness("grader_demo_03", SRCLI_VLANS_OK, "network-instance summary\n  default   default   ok")
+    witness_demo_04()
 
     n_fail = 0
     for ok, name, detail in RESULTS:
