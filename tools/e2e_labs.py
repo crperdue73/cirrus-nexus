@@ -7,7 +7,9 @@ Drives the LIVE API the way a student would, then grades:
 
 This is the check the heartbeat demands: a lab must START and GRADE CLEAN, not
 merely have scripts that read correctly. e2e_demo01.sh proved demo-01; this
-covers all three labs from one table.
+covers the shipping demo labs from one table (demo-04 added 2026-12-18 — it is
+the first lab whose answer is a SWITCH config, so its spec carries a "switches"
+block that is committed through sr_cli as one candidate session).
 
 Usage:
   python3 tools/e2e_labs.py                # all labs
@@ -67,6 +69,46 @@ LABS = {
         "grade": ["pc-a", "pc-b", "pc-c", "pc-d", "sw1"],
         "converge": 6,
     },
+    "demo-04-trunk-and-vlan-carriage-unsolved": {
+        "hosts": {
+            "pc-a": ["ip addr add 10.0.10.1/24 dev eth1 2>/dev/null; ip link set eth1 up"],
+            "pc-b": ["ip addr add 10.0.10.2/24 dev eth1 2>/dev/null; ip link set eth1 up"],
+            "pc-c": ["ip addr add 10.0.20.1/24 dev eth1 2>/dev/null; ip link set eth1 up"],
+            "pc-d": ["ip addr add 10.0.20.2/24 dev eth1 2>/dev/null; ip link set eth1 up"],
+        },
+        "switches": {
+            "sw1": [
+                # vlan-tagging true is REQUIRED before any tagged subinterface:
+                # SR Linux rejects `vlan encap single-tagged` on a port that is
+                # not vlan-tagged ("only allowed 1 subinterface when not
+                # vlan-tagged"). Costs a commit round-trip if you learn it live.
+                # NOTE: no `vlan encap untagged false` line — that is a JSON
+                # leaf name, not CLI syntax (the CLI rejects the literal `false`).
+                "set / interface ethernet-1/5 vlan-tagging true",
+                "set / interface ethernet-1/5 subinterface 10 admin-state enable",
+                "set / interface ethernet-1/5 subinterface 10 type bridged",
+                "set / interface ethernet-1/5 subinterface 10 vlan encap single-tagged vlan-id 10",
+                "set / network-instance vlan10 interface ethernet-1/5.10",
+                "set / interface ethernet-1/5 subinterface 20 admin-state enable",
+                "set / interface ethernet-1/5 subinterface 20 type bridged",
+                "set / interface ethernet-1/5 subinterface 20 vlan encap single-tagged vlan-id 20",
+                "set / network-instance vlan20 interface ethernet-1/5.20",
+            ],
+            "sw2": [
+                "set / interface ethernet-1/5 vlan-tagging true",
+                "set / interface ethernet-1/5 subinterface 10 admin-state enable",
+                "set / interface ethernet-1/5 subinterface 10 type bridged",
+                "set / interface ethernet-1/5 subinterface 10 vlan encap single-tagged vlan-id 10",
+                "set / network-instance vlan10 interface ethernet-1/5.10",
+                "set / interface ethernet-1/5 subinterface 20 admin-state enable",
+                "set / interface ethernet-1/5 subinterface 20 type bridged",
+                "set / interface ethernet-1/5 subinterface 20 vlan encap single-tagged vlan-id 20",
+                "set / network-instance vlan20 interface ethernet-1/5.20",
+            ],
+        },
+        "grade": ["pc-a", "pc-b", "pc-c", "pc-d", "sw1", "sw2"],
+        "converge": 12,
+    },
 }
 
 
@@ -110,6 +152,24 @@ def run_lab(lab_id, spec):
         for cmd in cmds:
             subprocess.run(["docker", "exec", c, "sh", "-c", cmd], check=True)
         print(f"configured {node}: {len(cmds)} cmd(s)")
+
+    # SR Linux switches: the lab asks the student to commit a config via sr_cli.
+    # sr_cli has no -f flag; it takes the commands as positional args OR on
+    # stdin (`sr_cli -e -c -d < cmds`). We pipe the block on stdin with -e
+    # (enter candidate) -c (commit at end), so a partial apply cannot leave
+    # half a trunk committed.
+    for node, cmds in (spec.get("switches") or {}).items():
+        c = cname(node)
+        if not c:
+            raise RuntimeError(f"no container for {node}")
+        script = "\n".join(cmds) + "\n"
+        r = subprocess.run(
+            ["docker", "exec", "-i", c, "sr_cli", "-e", "-c", "-d"],
+            input=script, capture_output=True, text=True,
+        )
+        print(f"configured {node}: rc={r.returncode} {r.stdout.strip()[:200]}")
+        if r.returncode != 0 or "Commit failed" in (r.stdout + r.stderr):
+            raise RuntimeError(f"sr_cli failed on {node}: {(r.stderr or r.stdout).strip()[:300]}")
 
     print(f"waiting {spec['converge']}s for switch commit / forwarding to converge")
     time.sleep(spec["converge"])
