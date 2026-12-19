@@ -407,10 +407,17 @@ def grade(session, node):
     container = nodes.get(node)
 
     if not container:
+        # A node the session has no record of was NOT examined. Saying passed=False with a
+        # verdict-shaped line makes a lost node read as a wrong configuration (RUN 251).
         return {
-            "passed": False,
-            "score": 0,
-            "feedback": [f"❌ Node '{node}' not found in session."],
+            "passed": False, "score": 0,
+            "status": "refused",
+            "feedback": [
+                f"\u26a0\ufe0f {node}: this node is not in the session, so it could not be "
+                f"examined \u2014 this is not a verdict about your configuration. A node "
+                f"missing from the registry means the lab lost a container partway through; "
+                f"restart the lab (End Lab, then Start Lab) and reconfigure."
+            ],
             "competencies": [],
         }
 
@@ -583,15 +590,27 @@ def grade_all(session):
     real_switches = results["sw1"]["passed"] and results["sw2"]["passed"]
     router_ok = results["r1"]["passed"]
     lab_passed = e2e and real_switches and router_ok
-    return {
-        "passed": lab_passed,
-        "nodes": results,
-        "summary": (
+    # A refusal is not a verdict. Demo 1/3/4 already say so at the lab level; Demo 2 did not,
+    # so a gone lab read as "not yet complete" — an invitation to keep configuring a lab with
+    # nothing in it. (RUN 251)
+    refused = [n for n, r in results.items() if isinstance(r, dict) and r.get("status") == "refused"]
+    if refused:
+        summary = (
+            "Demo lab 2 could not be graded \u2014 %s could not be examined, so nothing here is "
+            "a verdict about your configuration. Restart the lab (End Lab, then Start Lab) and "
+            "reconfigure." % ", ".join(sorted(refused))
+        )
+    else:
+        summary = (
             "Demo lab 2 PASSES — pc-a <-> pc-b end-to-end through sw1, r1, sw2 "
             "(both switches real, router forwarding)."
             if lab_passed
             else "Demo lab 2 is not yet complete — see per-node feedback."
-        ),
+        )
+    return {
+        "passed": lab_passed,
+        "nodes": results,
+        "summary": summary,
     }
 
 

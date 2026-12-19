@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 41 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 42 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -59,6 +59,7 @@ python3 tools/check_clab_mgmt_subnet.py  # 41. a stale shared `clab` docker netw
 python3 tools/check_list_sessions_snapshot.py  # 42. GET /api/sessions snapshots SESSIONS before iterating, so a reaper pop in the background thread cannot raise 'dictionary changed size during iteration' (500) mid-request — local only
 python3 tools/check_lab_guide_commands.py     # 43. a lab guide's copy-paste sr_cli block commits: vlan-tagging before tagged subifs, no `vlan encap untagged false` (CLI parse error), and the block equals the set the e2e driver measured live — local only
 python3 tools/check_refused_lab_verdict.py    # 44. a refused node makes the lab verdict uncomputable (None, session stays running) instead of a False that reads as "your config is wrong"; clean pass/fail keep their verdicts — local only
+python3 tools/check_missing_node_refusal.py   # 45. a node absent from the session registry is refused (status:"refused", "not a verdict about your configuration") in all four graders, and the lab verdict turns None instead of False — local only
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 

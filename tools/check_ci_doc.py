@@ -221,6 +221,7 @@ LOCAL_ONLY = [
     (CONTRIBUTING, "check_list_sessions_snapshot"),
     (CONTRIBUTING, "check_lab_guide_commands"),
     (CONTRIBUTING, "check_refused_lab_verdict"),
+    (CONTRIBUTING, "check_missing_node_refusal"),
     (SECURITY, "check_prerequisites"), (SECURITY, "check_install_narrative"),
     (SECURITY, "check_lab_assets"), (SECURITY, "check_api_doc"),
     (SECURITY, "check_api_exposure"),
@@ -254,6 +255,7 @@ LOCAL_ONLY = [
     (SECURITY, "check_list_sessions_snapshot"),
     (SECURITY, "check_lab_guide_commands"),
     (SECURITY, "check_refused_lab_verdict"),
+    (SECURITY, "check_missing_node_refusal"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").

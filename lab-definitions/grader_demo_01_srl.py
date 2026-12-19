@@ -323,9 +323,17 @@ def grade(session, node):
     container = nodes.get(node)
 
     if not container:
+        # A node the session has no record of was NOT examined. Saying passed=False with a
+        # verdict-shaped line makes a lost node read as a wrong configuration (RUN 251).
         return {
             "passed": False, "score": 0,
-            "feedback": [f"❌ Node '{node}' not found in session."],
+            "status": "refused",
+            "feedback": [
+                f"\u26a0\ufe0f {node}: this node is not in the session, so it could not be "
+                f"examined \u2014 this is not a verdict about your configuration. A node "
+                f"missing from the registry means the lab lost a container partway through; "
+                f"restart the lab (End Lab, then Start Lab) and reconfigure."
+            ],
             "competencies": [],
         }
 

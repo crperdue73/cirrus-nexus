@@ -497,7 +497,7 @@ platform for its two shipped labs; it is not a finished product. What that means
 | [`docs/RELEASE-NOTES-v0.1.0-draft.md`](docs/RELEASE-NOTES-v0.1.0-draft.md) | release notes for `v0.1.0` — **historical draft**; the tag exists, its GitHub Release was never published (see `v0.2.0`) |
 | [`CONFERENCE.md`](CONFERENCE.md) | booth-operator cheat sheet (install, ports, troubleshooting, reset) — **draft / not maintained**; install & lab-catalog sections corrected to this tree |
 | [`HANDOFF-2026-09-22.md`](HANDOFF-2026-09-22.md) | dated handoff note from a 2026-09-22 demo drive — **historical / not maintained**; counts and lab names in it describe a wider tree than this release (see the banner in the file) |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the ground rules, and the checks to run before pushing (four run in CI, 41 are claim checkers run by hand) |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | the ground rules, and the checks to run before pushing (four run in CI, 42 are claim checkers run by hand) |
 | [`SECURITY.md`](SECURITY.md) | how to report a vulnerability privately, the threat model (unauthenticated by design), what's in scope, and the automated checks that exist (four in CI, ten by hand, and no more) |
 | [`CHANGELOG.md`](CHANGELOG.md) | what changed, newest first |
 | [`10-archive/topology-audit-2026-06-09.md`](10-archive/topology-audit-2026-06-09.md) | dated 2026-06-09 topology audit — **historical**, describes a pre-release layout (see `docs/OPERATIONS.md` → Archive). Renamed from `SUMMARY-for-Dad.md` on 2026-10-30 |
@@ -627,6 +627,7 @@ drift away from the config that was proven), and
 `tools/check_refused_lab_verdict.py` for a refused node in the lab verdict (one node refused makes
 the verdict uncomputable — `None`, session stays `running` — instead of a `False` that reads as "your
 config is wrong"; a clean pass and a clean fail keep their verdicts), and
+`tools/check_missing_node_refusal.py` for a node missing from the session registry (all four graders refuse it — `status: \"refused\"` with "not a verdict about your configuration" — instead of returning `passed: False` with "not found in session", so RUN 250's uncomputable-verdict rule reaches the path the ghost reaper creates; `grader_demo_02.grade_all` now names the refused nodes in its summary like demo-01/03/04 already did; a clean fail is still a `False` verdict), and
 `tools/check_ttyd_port_allocator.py` for the ttyd port allocator (a port held by a live ttyd
 process or claimed in a session's map is never reissued, the counter wraps to base past the top,
 and a full range refuses with an error naming it — the RUN 212 bug where a rolling counter handed
