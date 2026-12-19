@@ -178,11 +178,16 @@ a stop was about to release.
 | `422` | every route | FastAPI validation, returned before the handler runs: a missing required query parameter (`lab_id` on `POST /api/sessions/start`, `node` on `POST /api/sessions/{session_id}/submit`), or a path `lab_id`/`session_id` that does not match the declared type (e.g. an empty segment) |
 | `500` | `POST /api/sessions/start`, `POST /api/sessions/{session_id}/stop` | a deploy failed after it was attempted (containers already created are torn down, not leaked), **or** a teardown could not complete |
 
-**What the `409` covers — all five things, and each one is a different refusal:** no `runtime_digest`
-for the session (unattributable state); the live substrate no longer matches the digest pinned at start;
-the lab has no grader module; the node is not running (torn down or service restarted mid-request); the
-node named does not belong to this lab (`detail` carries the real node list). On `start`, the `409` is a
-`CapabilityRefusal` — the system will not deploy a lab it cannot later attribute.
+**What the `409` covers — every distinct refusal, and each one is a different reason:** no
+`runtime_digest` for the session (unattributable state); the live substrate no longer matches the digest
+pinned at start; a degraded session whose lost nodes explain the mismatch (names the lost nodes and the
+one working remedy); a node the session's degraded state lost (pruned by the ghost reaper); the node
+named does not belong to this lab (`detail` carries the real node list); the node is not running — one
+stopped container with the rest of the lab up, or the whole lab stopped / service restarted mid-request
+(two different sentences); the node stopped while it was being graded; the lab has no grader module
+(`_fallback_grade`). On `start`, the `409` is a `CapabilityRefusal` — the system will not deploy a lab
+it cannot later attribute. `tools/check_api_doc.py` holds this paragraph to the refusal constructors
+that actually exist in `grade_config`.
 
 The `409` distinction is the point of the grading model: *"nobody looked"* must never be rendered as
 *"wrong"*. A refusal's reason is the string in `detail`.

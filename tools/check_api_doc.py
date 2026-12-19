@@ -25,6 +25,10 @@ What it checks:
   * the page's "No route takes a request body" claim: zero operations carry a `requestBody`;
   * the page's re-check script still prints the same route set it always did (a silently broken
     recipe is worse than none), and it is still the plain `openapi()` call, not a hand-written list;
+  * the page's "what the 409 covers" paragraph, in `check_409_refusal_list`: every refusal reason
+    `grade_config` can return (its `_refused_result*` sentences and the no-grader fallback) must be
+    recognisable in the paragraph, and the paragraph must not hard-code a count ("all five things")
+    — added 2026-12-19 after the page said five while the code had nine refusal return sites;
   * the page's "Status codes" table, in `check_status_table`: the codes the handler bodies actually
     `raise` (`HTTPException(status_code=…)`) must all appear in the table, attributed to the routes
     that raise them, and the table must name no code nothing raises. The OpenAPI document does not
@@ -264,6 +268,81 @@ def check_status_table(text, ops):
         )
 
 
+
+def check_409_refusal_list(text):
+    """The page's "what the 409 covers" paragraph must match the refusal constructors in the code.
+
+    Measured 2026-12-19 (RUN 254): the paragraph said "all five things" and named five reasons. The
+    tree had grown refusal paths since (the degraded-session digest-mismatch reason, the lost-node
+    reason, the "stopped while being graded" reason) — nine `return _refused_result*` sites across
+    ten distinct refusal sentences, plus the no-grader `_fallback_grade`. A reader counting "five"
+    on a page that promises the table is read against the handlers is being told a false number.
+
+    This pins the COUNT to the code: the paragraph must not hard-code a small number, and every
+    refusal reason the code can return from grade_config must be recognisable in the paragraph by
+    a keyword it names. The list is derived from the source strings, not from this check.
+    """
+    src = os.path.join(BACKEND, "main.py")
+    if not os.path.isfile(src):
+        bad("the 409 refusal list can be read against grade_config", "backend/main.py is missing")
+        return
+    source = open(src, encoding="utf-8").read()
+    m = re.search(r"\ndef grade_config\(", source)
+    if not m:
+        bad("grade_config exists so the 409 list can be checked", "grade_config is gone")
+        return
+    start = m.start()
+    nxt = re.compile(r"\ndef _session_runtime_digest").search(source, start + 1)
+    seg = source[start: nxt.start() if nxt else len(source)]
+
+    # every refusal sentence the function returns, from its literal strings
+    reasons = []
+    for mm in re.finditer(r"return _refused_result_with\(\s*((?:\"[^\"]*\"\s*)+)", seg):
+        reasons.append(" ".join(re.findall(r'"([^"]*)"', mm.group(1))))
+    bare = len(re.findall(r"return _refused_result\(\)", seg))
+    fallback = len(re.findall(r"return _fallback_grade\(", seg))
+    total_sites = len(reasons) + bare + fallback
+
+    # the paragraph must not claim a small fixed count ("all five things")
+    if re.search(r"all\s+(?:four|five|six|seven|eight)\s+things", text):
+        bad("the 409 paragraph does not hard-code a count of refusals",
+            "the page still says 'all N things'; the code has %d refusal return sites" % total_sites)
+    else:
+        ok("the 409 paragraph does not hard-code a count of refusals",
+           "code has %d refusal return sites" % total_sites)
+
+    # each refusal reason must be recognisable in the paragraph by a distinguishing word
+    keys = {
+        # reason substring in code -> phrase the paragraph must contain
+        "runtime_digest": "no `runtime_digest`",
+        "does not match the one it was pinned to": "substrate no longer matches",
+        "lost node(s)": "degraded session",
+        "was lost when the lab": "lost",
+        "has no node": "does not belong to this lab",
+        "The rest of the lab is still up": "one stopped container",
+        "No node in this lab is running": "whole lab stopped",
+        "stopped while it was being graded": "stopped while it was being graded",
+        "no grader": "grader module",
+    }
+    missing = []
+    for reason in reasons:
+        matched = [phrase for probe, phrase in keys.items() if probe.lower() in reason.lower()]
+        if not matched:
+            missing.append(reason[:60])
+            continue
+    if missing:
+        bad("every refusal reason the code returns has a phrase in the 409 paragraph",
+            "unrecognised reason(s): " + "; ".join(missing))
+    else:
+        ok("every refusal reason the code returns has a phrase in the 409 paragraph",
+           "%d sentences checked" % len(reasons))
+
+    if fallback and "grader module" not in text:
+        bad("the paragraph names the no-grader refusal", "code has _fallback_grade but page does not say")
+    else:
+        ok("the paragraph names the no-grader refusal")
+
+
 DEGRADED_LITERAL = '"degraded"'
 def check_degraded_status(page_text: str) -> None:
     """The page's degraded-verdict section must match the literal backend/main.py assigns."""
@@ -448,6 +527,7 @@ def main():
     #    section said nothing about `degraded`, so the double-failure shape the fix introduced was
     #    undocumented to API readers while the frontend rendered it.)
     check_degraded_status(text)
+    check_409_refusal_list(text)
 
     # 9. out of scope, said out loud
     info(
