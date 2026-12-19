@@ -627,7 +627,7 @@ drift away from the config that was proven), and
 `tools/check_refused_lab_verdict.py` for a refused node in the lab verdict (one node refused makes
 the verdict uncomputable — `None`, session stays `running` — instead of a `False` that reads as "your
 config is wrong"; a clean pass and a clean fail keep their verdicts), and
-`tools/check_missing_node_refusal.py` for a node missing from the session registry (all four graders refuse it — `status: \"refused\"` with "not a verdict about your configuration" — instead of returning `passed: False` with "not found in session", so RUN 250's uncomputable-verdict rule reaches the path the ghost reaper creates; `grader_demo_02.grade_all` now names the refused nodes in its summary like demo-01/03/04 already did; a clean fail is still a `False` verdict), and
+`tools/check_missing_node_refusal.py` for a node missing from the session registry (all four graders refuse it — `status: \"refused\"` with "not a verdict about your configuration" — instead of returning `passed: False` with "not found in session", so RUN 250's uncomputable-verdict rule reaches the path the ghost reaper creates; a node the lab does not define at all ("Unknown node") is refused the same way, not a `passed: False` verdict; `grader_demo_02.grade_all` now names the refused nodes in its summary like demo-01/03/04 already did; a clean fail is still a `False` verdict), and
 `tools/check_ttyd_port_allocator.py` for the ttyd port allocator (a port held by a live ttyd
 process or claimed in a session's map is never reissued, the counter wraps to base past the top,
 and a full range refuses with an error naming it — the RUN 212 bug where a rolling counter handed

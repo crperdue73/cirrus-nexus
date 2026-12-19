@@ -146,6 +146,26 @@ def demo02_summary_check():
           v.get("summary", "")[:100])
 
 
+def unknown_node_checks():
+    """(5) a node the LAB does not define ("Unknown node") is a refusal, not a verdict.
+
+    Distinct from (1): here the node IS in session["nodes"] (a container exists) but the grader's
+    EXPECTED/SWITCH tables have no such name. Reached by a lab definition whose gradeable_nodes
+    names a node the grader does not know, or by a direct grade() call for a bogus name.
+    """
+    for mod_name, _lab_id in PAIRS:
+        mod = _load_grader(mod_name)
+        r = mod.grade({"nodes": {"ghost9": "clab-x-ghost9"}}, "ghost9")
+        claim(r.get("status") == "refused",
+              f"{mod_name}: a node the lab does not define is refused",
+              f"status={r.get('status')!r} feedback={_flat(r)[:80]}")
+        claim(r.get("passed") is False,
+              f"{mod_name}: an undefined node is not passed", _flat(r)[:80])
+        claim("not a verdict about your configuration" in _flat(r).lower(),
+              f"{mod_name}: the undefined-node refusal says it is not a verdict about the configuration",
+              _flat(r)[:80])
+
+
 def control_check():
     """(4) CONTROL: a genuine wrong-config verdict still returns False, not None."""
     lab_id = "demo-01-two-pcs-and-a-real-switch-unsolved"
@@ -171,6 +191,7 @@ def control_check():
 if __name__ == "__main__":
     print("missing-node refusal witness")
     missing_node_checks()
+    unknown_node_checks()
     verdict_checks()
     demo02_summary_check()
     control_check()

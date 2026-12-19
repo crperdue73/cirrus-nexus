@@ -493,10 +493,15 @@ def grade(session, node):
     # --- Hosts -----------------------------------------------------------
     spec = EXPECTED.get(node)
     if not spec:
+        # The lab does not define this node, so there is nothing here to examine: it is not a
+        # verdict about the student's configuration. Refuse (RUN 252) instead of passed=False.
         return {
-            "passed": False,
-            "score": 0,
-            "feedback": [f"❌ Unknown node '{node}' for this lab."],
+            "passed": False, "score": 0,
+            "status": "refused",
+            "feedback": [
+                f"\u26a0\ufe0f {node}: this lab has no node of that name, so there is nothing "
+                f"to examine \u2014 this is not a verdict about your configuration."
+            ],
             "competencies": [],
         }
 
