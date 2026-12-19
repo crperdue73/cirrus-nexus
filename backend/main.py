@@ -2137,6 +2137,20 @@ def grade_config(session_id: str, lab_id: str, node: str) -> GraderResult:
             # the per-node result if a grader has no grade_all, so this never
             # becomes a new failure mode.
             _verdict = _lab_verdict_passed(grader, session)
+            # RUN 253: A DEGRADED SESSION MUST NOT BE MARKED "submitted"/"running" BY A GRADE.
+            # Measured (this run, in-process): a session marked degraded with degraded_nodes
+            # ['sw1'] (startup-config failed to apply — the switch's ports are admin-down and
+            # it has no irb0) was graded on pc-a; the digest still matched, the node was
+            # registered and running, and the final `session["status"] = "submitted" if
+            # _verdict else "running"` ERASED the degraded verdict. degraded_nodes still
+            # named sw1 while status said "submitted": two surfaces contradicting each other,
+            # and a student told the lab passed on a lab that cannot. Per the API contract,
+            # a grade in a degraded session can not settle the session: keep "degraded".
+            if session.get("status") == "degraded":
+                session["degraded_nodes"] = list(session.get("degraded_nodes") or [])
+                session["status_updated_at"] = time.time()
+                session["last_graded_node"] = node
+                return GraderResult(runtime_digest=digest, **dict(result))
             if _verdict is None:
                 # RUN 225: the lab-level result could not be computed. The node result above is real and
                 # is returned untouched, but leaving a student with "every node green and the lab never
