@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 44 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 45 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -62,6 +62,7 @@ python3 tools/check_refused_lab_verdict.py    # 44. a refused node makes the lab
 python3 tools/check_missing_node_refusal.py   # 45. a node absent from the session registry is refused (status:"refused", "not a verdict about your configuration") in all four graders, a node the lab does not define is refused the same way, and the lab verdict turns None instead of False — local only
 python3 tools/check_degraded_status_survives_grade.py  # 46. grading a node in a DEGRADED session must not erase the degraded verdict (status stays "degraded", degraded_nodes preserved, the node result is still returned); clean sessions still go submitted/running — local only
 python3 tools/check_e2e_teardown_guarantee.py  # 47. a killed or failing e2e_labs.py run still stops the session it holds (finally + SIGTERM/SIGINT handler, slot cleared so no double stop, KEEP=1 respected) — local only
+python3 tools/check_ping_retry.py            # 48. the graders' _ping_from retries a failed ping (bounded, short settle) so a grade-too-soon miss is not a false fail: miss-then-answer is reachable, a pass is one ping with no settle, a never-answering target is still unreachable after PING_ATTEMPTS
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 

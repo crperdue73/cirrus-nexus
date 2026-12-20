@@ -29,6 +29,7 @@ Design rules:
 
 import json
 import subprocess
+import time
 
 
 EXPECTED = {
@@ -184,9 +185,36 @@ def _node_ip_ok(container, ip, dev, prefixlen=24):
     return False, f"{ip} not found on {dev}"
 
 
+# A failing ping is retried, a passing one is not: see _ping_from.
+PING_ATTEMPTS = 3
+PING_SETTLE_SECONDS = 2.0
+
+
 def _ping_from(container, target):
-    rc, out, err = _exec(container, f"ping -c 2 -W 2 {target}")
-    return rc == 0, (out or err)
+    """(reachable, output) for `target` from `container` — retried, not a one-shot.
+
+    Measured 2026-12-09 (lab sweep) and root-caused there: a grade that lands a
+    few seconds after the lab is deployed could read a MISS on the switch IRB
+    while the switch itself graded 1.0 in the same run. The SR Linux IRB and
+    its ARP are not ready yet; the student's ping was correct and the grader
+    called it a wrong config. The sweep cleared on a retry with a 10s settle.
+
+    So a FAIL is not a verdict after one try: retry a bounded number of times
+    with a short settle between. A PASS returns immediately and is unchanged
+    — the retry can only turn a false miss into a measured hit, it cannot make
+    a dead link answer, so the wrong-config control still fails.
+
+    A stopped/absent container is answered by `_node_ip_ok` before this is
+    reached, so a retry here is a retry of a live host, not of a dead one.
+    """
+    out = ""
+    for attempt in range(PING_ATTEMPTS):
+        rc, out, err = _exec(container, f"ping -c 2 -W 2 {target}")
+        if rc == 0:
+            return True, (out or err)
+        if attempt + 1 < PING_ATTEMPTS:
+            time.sleep(PING_SETTLE_SECONDS)
+    return False, (out or "")
 
 
 def _container_kind(container):

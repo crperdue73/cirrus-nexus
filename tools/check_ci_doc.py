@@ -224,6 +224,7 @@ LOCAL_ONLY = [
     (CONTRIBUTING, "check_missing_node_refusal"),
     (CONTRIBUTING, "check_degraded_status_survives_grade"),
     (CONTRIBUTING, "check_e2e_teardown_guarantee"),
+    (CONTRIBUTING, "check_ping_retry"),
     (SECURITY, "check_prerequisites"), (SECURITY, "check_install_narrative"),
     (SECURITY, "check_lab_assets"), (SECURITY, "check_api_doc"),
     (SECURITY, "check_api_exposure"),
@@ -260,6 +261,7 @@ LOCAL_ONLY = [
     (SECURITY, "check_missing_node_refusal"),
     (SECURITY, "check_degraded_status_survives_grade"),
     (SECURITY, "check_e2e_teardown_guarantee"),
+    (SECURITY, "check_ping_retry"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").
