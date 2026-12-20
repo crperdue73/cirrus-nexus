@@ -223,6 +223,7 @@ LOCAL_ONLY = [
     (CONTRIBUTING, "check_refused_lab_verdict"),
     (CONTRIBUTING, "check_missing_node_refusal"),
     (CONTRIBUTING, "check_degraded_status_survives_grade"),
+    (CONTRIBUTING, "check_e2e_teardown_guarantee"),
     (SECURITY, "check_prerequisites"), (SECURITY, "check_install_narrative"),
     (SECURITY, "check_lab_assets"), (SECURITY, "check_api_doc"),
     (SECURITY, "check_api_exposure"),
@@ -258,6 +259,7 @@ LOCAL_ONLY = [
     (SECURITY, "check_refused_lab_verdict"),
     (SECURITY, "check_missing_node_refusal"),
     (SECURITY, "check_degraded_status_survives_grade"),
+    (SECURITY, "check_e2e_teardown_guarantee"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").
@@ -449,7 +451,7 @@ def main():
                 "paragraph not found (it was reworded — update this tool)")
         else:
             body = m_ro.group("body")
-            readme_names = set(re.findall(r"`tools/(check_[a-z_]+)\.py`", body))
+            readme_names = set(re.findall(r"`tools/(check_[a-z0-9_]+)\.py`", body))
             missing = [t for t in expected_local if t not in readme_names]
             not_a_checker = sorted(
                 t for t in readme_names
@@ -500,7 +502,7 @@ def main():
         if sec_start == -1 or sec_end == -1 or sec_end < sec_start:
             sec_problems.append("the enumeration paragraph's span not found")
         else:
-            sec_names = set(re.findall(r"`tools/(check_[a-z_]+)\.py`",
+            sec_names = set(re.findall(r"`tools/(check_[a-z0-9_]+)\.py`",
                                        sec_text[sec_start:sec_end]))
             unnamed_sec = [t for t in sec_local if t not in sec_names]
             if unnamed_sec:
@@ -533,7 +535,7 @@ def main():
             "sentence not found (it was reworded — update this tool)")
     else:
         sentence = re.sub(r"\s+", " ", m.group(1))
-        named = {n[:-3] for n in re.findall(r"`(check_[a-z_]+\.py)`", sentence)}
+        named = {n[:-3] for n in re.findall(r"`(check_[a-z0-9_]+\.py)`", sentence)}
         block_tools = ck_tools_in_ci - {"py_compile", "install.sh", "secrets-grep"}
         if named != block_tools:
             bad("CONTRIBUTING's prose names exactly the checkers the block marks in CI",
@@ -632,7 +634,7 @@ def main():
         # check_lab_assets and merely use install.sh as the thing under test — matching install.sh
         # first flagged both, which is how that distinction got made explicit.
         after = para[m_s.end():]
-        subject = re.search(r"`(check_[a-z_]+\.py)`", after) or re.search(r"`(install\.sh)`", after)
+        subject = re.search(r"`(check_[a-z0-9_]+\.py)`", after) or re.search(r"`(install\.sh)`", after)
         if not subject:
             continue
         t = subject.group(1)
