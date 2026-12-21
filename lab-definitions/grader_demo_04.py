@@ -468,10 +468,16 @@ def grade(session, node):
     }
 
 
-def grade_all(session):
+def grade_all(session, known=None):
+    """Lab-level verdict for demo-04.
+
+    `known` (RUN 258): {node: result} already graded by the caller, so a node is
+    not graded a second time in the same submit.
+    """
+    known = known or {}
     results = {}
     for node in ["pc-a", "pc-b", "pc-c", "pc-d", "sw1", "sw2"]:
-        results[node] = grade(session, node)
+        results[node] = known[node] if node in known else grade(session, node)
     lab_passed = (
         results["pc-a"]["passed"]
         and results["pc-b"]["passed"]

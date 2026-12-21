@@ -602,16 +602,20 @@ def grade(session, node):
     }
 
 
-def grade_all(session):
+def grade_all(session, known=None):
     """Grade every gradeable node and summarize.
 
     Lab-level pass = the routing path works end-to-end in both directions:
     pc-a reaches pc-b AND pc-b reaches pc-a. That is the capability this lab
     exists to prove.
+
+    `known` (RUN 258): {node: result} already graded by the caller, so a node is
+    not graded a second time in the same submit.
     """
+    known = known or {}
     results = {}
     for node in ["pc-a", "pc-b", "sw1", "sw2", "r1"]:
-        results[node] = grade(session, node)
+        results[node] = known[node] if node in known else grade(session, node)
 
     # Lab-level pass must require EVERY gradeable node, not just the hosts.
     # DEFECT FIXED 2026-09-21: this used to gate only on pc-a/pc-b, so a lab

@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 46 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 47 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -64,6 +64,7 @@ python3 tools/check_degraded_status_survives_grade.py  # 46. grading a node in a
 python3 tools/check_e2e_teardown_guarantee.py  # 47. a killed or failing e2e_labs.py run still stops the session it holds (finally + SIGTERM/SIGINT handler, slot cleared so no double stop, KEEP=1 respected) — local only
 python3 tools/check_ping_retry.py            # 48. the graders' _ping_from retries a failed ping (bounded, short settle) so a grade-too-soon miss is not a false fail: miss-then-answer is reachable, a pass is one ping with no settle, a never-answering target is still unreachable after PING_ATTEMPTS
 python3 tools/check_isolation_settle.py      # 49. the graders' must-not-reach (isolation) probes are settled too: a miss is re-probed ISO_ATTEMPTS times before it reads as isolated, so a late answer during the grade-too-soon window is NOT a false PASS; always-miss is still isolated, a first-try answer is not, and no extra sleep on the happy path — local only
+python3 tools/check_one_grade_per_submit.py   # 50. ONE submit grades each node once: grade_config hands the result it just computed to grade_all via `known`, so the requested node is not graded a second time (measured: one demo-03 pc-a submit = 6 node-grades / 10 settle cycles / 20s of sleep before, 6 cycles / 12s after); older grade_all(session)-only graders still called the old way, and the other declared nodes are still graded — local only
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 

@@ -533,10 +533,16 @@ def grade(session, node):
     }
 
 
-def grade_all(session):
+def grade_all(session, known=None):
+    """Lab-level verdict for demo-03.
+
+    `known` (RUN 258): {node: result} already graded by the caller, so a node is
+    not graded a second time in the same submit.
+    """
+    known = known or {}
     results = {}
     for node in ["pc-a", "pc-b", "pc-c", "pc-d", "sw1"]:
-        results[node] = grade(session, node)
+        results[node] = known[node] if node in known else grade(session, node)
     # Lab passes when both VLANs work internally AND cross-VLAN is blocked AND switch is real.
     lab_passed = (
         results["pc-a"]["passed"]

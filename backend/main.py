@@ -10,6 +10,7 @@ provides web terminal access via ttyd, and grades student configs.
 import hashlib
 import importlib
 import importlib.util
+import inspect
 import asyncio
 import json
 import os
@@ -774,13 +775,20 @@ _GRADER_CACHE: dict = {}
 _LAB_VERDICT_ERROR: str = ""   # why the last lab-verdict computation failed
 
 
-def _lab_verdict_passed(grader, session) -> bool:
+def _lab_verdict_passed(grader, session, known=None) -> bool:
     """True only if the grader's own LAB-LEVEL verdict passes.
 
     A grader may expose grade_all(session) -> {"passed": bool, ...}. That is the
     product's real success condition (e.g. demo-01: pc-a.passed AND sw1.passed;
     demo-02: end-to-end AND both switches real AND router). Session status must
     reflect THAT, not whether one node happened to pass.
+
+    `known` (RUN 258) is {node: result} for grades ALREADY taken by this submit.
+    grade_all() calls grade() for every declared node, including the one just graded,
+    so every submit used to do the whole lab twice (measured: one demo-03 pc-a submit
+    = 6 node grades, 10 settle cycles, 20s of sleep). A grader whose grade_all accepts
+    a `known` kwarg is handed the results already computed and grades those nodes
+    once; a grader that does not is called with `session` alone, unchanged.
 
     Never raises: if a grader has no grade_all, or it errors, return False so
     status stays "running". A failed verdict check must not become a new
@@ -797,7 +805,10 @@ def _lab_verdict_passed(grader, session) -> bool:
         _LAB_VERDICT_ERROR = "the grader defines no grade_all()"
         return None
     try:
-        verdict = fn(session)
+        if known and _grade_all_takes_known(fn):
+            verdict = fn(session, known=known)
+        else:
+            verdict = fn(session)
         _LAB_VERDICT_ERROR = ""
         if isinstance(verdict, dict):
             _passed = bool(verdict.get("passed"))
@@ -851,6 +862,19 @@ def _lab_verdict_passed(grader, session) -> bool:
         print(f"[lab-verdict] grade_all FAILED ({getattr(grader, '__name__', 'grader')}); the lab "
               f"result cannot be computed: {_LAB_VERDICT_ERROR}", file=sys.stderr)
         return None
+
+
+def _grade_all_takes_known(fn) -> bool:
+    """Does this grader's grade_all accept a `known` kwarg? (RUN 258)
+
+    By signature, not by try/except: calling grade_all twice to find out would re-run the
+    very work this is avoiding. A grader written before RUN 258 has grade_all(session)
+    only and is called the old way.
+    """
+    try:
+        return "known" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def _load_grader(module_name: str):
@@ -2136,7 +2160,10 @@ def grade_config(session_id: str, lab_id: str, node: str) -> GraderResult:
             # verdict (grade_all) instead of a per-node boolean. Falls back to
             # the per-node result if a grader has no grade_all, so this never
             # becomes a new failure mode.
-            _verdict = _lab_verdict_passed(grader, session)
+            # RUN 258: hand over the result just computed for `node` so grade_all does not
+            # grade it a second time (one submit was doing the whole lab twice: 20s of
+            # settle on demo-03 alone).
+            _verdict = _lab_verdict_passed(grader, session, known={node: result})
             # RUN 253: A DEGRADED SESSION MUST NOT BE MARKED "submitted"/"running" BY A GRADE.
             # Measured (this run, in-process): a session marked degraded with degraded_nodes
             # ['sw1'] (startup-config failed to apply — the switch's ports are admin-down and

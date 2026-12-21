@@ -458,12 +458,17 @@ def grade(session, node):
     }
 
 
-def grade_all(session):
+def grade_all(session, known=None):
     """Lab-level pass = Daddy's pass condition: pc-a reaches BOTH the real
-    switch IRB and PC-B."""
+    switch IRB and PC-B.
+
+    `known` (RUN 258): {node: result} already graded by the caller, so a node is
+    not graded a second time in the same submit.
+    """
+    known = known or {}
     results = {}
     for node in ["pc-a", "pc-b", "sw1"]:
-        results[node] = grade(session, node)
+        results[node] = known[node] if node in known else grade(session, node)
     lab_passed = results["pc-a"]["passed"] and results["sw1"]["passed"]
     # A refusal is not a verdict. Saying "not yet complete" over a session where the switch
     # was never running invites the student to keep configuring a lab that has no switch in
