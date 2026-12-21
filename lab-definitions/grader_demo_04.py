@@ -187,6 +187,38 @@ def _ping_from(container, target):
     return False, (out or "")
 
 
+# A miss is not isolation — see grader_demo_03._ping_isolated for the measured
+# reasoning. For a MUST-NOT-REACH target a miss IS the pass, so a single miss
+# during the grade-too-soon window (2026-12-09 sweep) is a false PASS: the host
+# has not answered yet, not that the VLAN is segmented. The negative probe
+# settles: it must miss ISO_ATTEMPTS times with ISO_SETTLE_SECONDS between
+# before reporting isolation; any one answer is a measured hit and is NOT
+# isolated. A target with no link yet is caught by the address check before
+# this runs, so a retry here is a retry of an addressed host.
+ISO_ATTEMPTS = 3
+ISO_SETTLE_SECONDS = 2.0
+
+
+def _ping_isolated(container, target):
+    """(isolated, output) for a MUST-NOT-REACH target — a miss is settled, not a verdict."""
+    out = ""
+    for attempt in range(ISO_ATTEMPTS):
+        hit, out = _ping_from_one(container, target)
+        if hit:
+            return False, (out or "")
+        if attempt + 1 < ISO_ATTEMPTS:
+            time.sleep(ISO_SETTLE_SECONDS)
+    return True, (out or "")
+
+
+def _ping_from_one(container, target):
+    """One `ping` exec — the un-retried probe the negative check settles around."""
+    rc, out, err = _exec(container, f"ping -c 2 -W 2 {target}")
+    if rc == 0:
+        return True, (out or err)
+    return False, (out or "")
+
+
 def _container_kind(container):
     try:
         r = subprocess.run(
@@ -400,8 +432,8 @@ def grade(session, node):
         if iso_measured:
             iso_ok = True
             for target in p["must_not_reach"]:
-                good, _ = _ping_from(container, target)
-                if good:
+                isolated, _ = _ping_isolated(container, target)
+                if not isolated:
                     feedback.append(f"\u274c {node} CAN reach {target} \u2014 the VLANs are NOT "
                                     f"isolated across the trunk")
                     iso_ok = False

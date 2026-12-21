@@ -197,6 +197,51 @@ def _ping_from(container, target):
     return False, (out or "")
 
 
+# A miss is not isolation. The same grade-too-soon race that made a positive
+# probe read a false FAIL (see _ping_from) makes a NEGATIVE probe read a false
+# PASS: a target that is supposed to be unreachable (other VLAN) answers late,
+# the one-shot miss reports "correctly isolated" for a flat L2 the student never
+# segmented. Measured by the 2026-12-09 sweep's same failure mode; added
+# 2026-12-21. A negative verdict therefore re-probes a missing answer until the
+# isolation answer settles (bounded), and if the target answers at any point
+# the isolation is FALSE -- a control that comes up late cannot pass.
+ISO_ATTEMPTS = 3
+ISO_SETTLE_SECONDS = 2.0
+
+
+def _ping_isolated(container, target):
+    """(isolated, output) for a MUST-NOT-REACH target -- a miss is re-probed, not a verdict.
+
+    `_ping_from` retries a FAIL because a miss can be a not-yet-ready host. A
+    negative reachability check asks the same link the opposite question: a miss
+    is the PASS, and a transient miss is then a FALSE PASS. So the negative probe
+    settles: it must miss ISO_ATTEMPTS times with ISO_SETTLE_SECONDS between
+    before it reports isolation; any single answer is a measured hit and returns
+    False immediately. A genuinely isolated target misses every try and is
+    isolated; a target that answers -- even late -- fails.
+
+    The positive probe is NOT reused here on purpose: its retry would turn a
+    late answer into a positive verdict, which is the wrong direction for this
+    check.
+    """
+    out = ""
+    for attempt in range(ISO_ATTEMPTS):
+        hit, out = _ping_from_one(container, target)
+        if hit:
+            return False, (out or "")
+        if attempt + 1 < ISO_ATTEMPTS:
+            time.sleep(ISO_SETTLE_SECONDS)
+    return True, (out or "")
+
+
+def _ping_from_one(container, target):
+    """One `ping` exec -- the un-retried probe the negative check settles around."""
+    rc, out, err = _exec(container, f"ping -c 2 -W 2 {target}")
+    if rc == 0:
+        return True, (out or err)
+    return False, (out or "")
+
+
 def _container_kind(container):
     try:
         r = subprocess.run(
@@ -451,8 +496,8 @@ def grade(session, node):
         if iso_measured:
             iso_ok = True
             for target in p["must_not_reach"]:
-                good, _ = _ping_from(container, target)
-                if good:
+                isolated, _ = _ping_isolated(container, target)
+                if not isolated:
                     feedback.append(f"\u274c {node} CAN reach {target} \u2014 the VLANs are NOT "
                                     f"isolated (same subnet + shared switch = flat L2)")
                     iso_ok = False
