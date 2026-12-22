@@ -282,15 +282,31 @@ def _refuse_switch_unreadable(node, detail):
     }
 
 
+SRL_READ_ATTEMPTS = 3
+SRL_READ_SETTLE_SECONDS = 2.0
+
+
 def _srl_irb_ok(container, ip):
     """True if `container` is a REAL SR Linux switch with `ip` on irb0.0.
 
     Returns (ok, detail). `ok` is None when the switch could not be examined at all (it is
-    stopped or gone) \u2014 the caller must REFUSE rather than report a failed configuration.
+    stopped or gone) -- the caller must REFUSE rather than report a failed configuration.
+
+    Re-reads an UNREADABLE switch, never a wrong one (added 2026-12-22, RUN 260).
+    The read below is the switch's own state and it is not instant: a grade that lands in
+    the first seconds after deploy can read the IRB before SR Linux has finished applying
+    it -- the same grade-too-soon window RUN 256/257 pinned for the ping and isolation
+    probes. On the 2026-12-09 sweep that read as "10.0.1.254 not found on irb0.0" for a
+    switch that graded 1.0 on the retry with a settle.
+
+    So: a read that RETURNED and does not carry the address is a verdict -- a real
+    "not found" must fail immediately, no sleep. Only an unreadable answer (empty output)
+    is retried, bounded by SRL_READ_ATTEMPTS. A switch that cannot be examined is refused
+    on the FIRST look with no sleep.
     """
     kind = _container_kind(container)
     if kind != "nokia_srlinux":
-        # An ABSENT container returns empty output from inspect, so `kind` is "" — the same
+        # An ABSENT container returns empty output from inspect, so `kind` is "" -- the same
         # thing a genuinely non-SR-Linux node would produce if its label were unreadable.
         # Distinguish them: if docker will not run a command in there, nothing was examined and
         # there is no verdict to give. (2026-11-15; a fake switch still fails the line below.)
@@ -298,35 +314,50 @@ def _srl_irb_ok(container, ip):
             return None, "the container for this switch does not exist or is not running"
         return False, ("not a real SR Linux switch "
                        f"(clab-node-kind={kind or 'absent'})")
-    rc, out, err = _exec(container, "sr_cli 'show interface irb0' 2>&1")
-    if rc == 127:
-        return False, "sr_cli not available \u2014 node is not an SR Linux switch"
-    if not out:
+
+    out = ""
+    for attempt in range(SRL_READ_ATTEMPTS):
+        rc, out, err = _exec(container, "sr_cli 'show interface irb0' 2>&1")
+        if rc == 127:
+            return False, "sr_cli not available \u2014 node is not an SR Linux switch"
+        if out:
+            if "sr_cli: not found" in out or "command not found" in out:
+                return False, "sr_cli not available \u2014 node is not an SR Linux switch"
+            if ip in out and "irb0.0 is up" in out:
+                return True, f"SR Linux irb0.0 up with {ip}"
+            if ip in out:
+                return False, f"{ip} present but irb0.0 not reported up"
+            return False, f"{ip} not found on irb0.0"
         # Empty output is ambiguous: either there is nothing to read (node down) or the
         # switch answered with nothing. Ask docker whether it can run a command in there.
         if _switch_not_examinable(container):
             return None, (err or "no output from sr_cli").strip()
-        return False, f"no output from sr_cli: {err}"
-    if "sr_cli: not found" in out or "command not found" in out:
-        return False, "sr_cli not available — node is not an SR Linux switch"
-    if ip in out and "irb0.0 is up" in out:
-        return True, f"SR Linux irb0.0 up with {ip}"
-    if ip in out:
-        return False, f"{ip} present but irb0.0 not reported up"
-    return False, f"{ip} not found on irb0.0"
+        if attempt + 1 < SRL_READ_ATTEMPTS:
+            time.sleep(SRL_READ_SETTLE_SECONDS)
+    return False, f"no output from sr_cli: {err}"
 
 
 def _srl_bridge_ok(container, node):
     """True if the node's access ports are in the L2 bridge mac-vrf-1.
-    Returns (ok, detail); ok is None when the switch could not be examined."""
-    rc, out, err = _exec(
-        container,
-        "sr_cli --output-format json 'show network-instance mac-vrf-1 interfaces' 2>&1")
-    if rc == 127:
-        return False, "sr_cli not available \u2014 node is not an SR Linux switch"
-    if not out:
+    Returns (ok, detail); ok is None when the switch could not be examined.
+
+    Same retry rule as _srl_irb_ok (RUN 260): an empty/unreadable answer is re-read,
+    a read answer is a verdict (missing ports fail immediately, no sleep).
+    """
+    out = ""
+    for attempt in range(SRL_READ_ATTEMPTS):
+        rc, out, err = _exec(
+            container,
+            "sr_cli --output-format json 'show network-instance mac-vrf-1 interfaces' 2>&1")
+        if rc == 127:
+            return False, "sr_cli not available \u2014 node is not an SR Linux switch"
+        if out:
+            break
         if _switch_not_examinable(container):
             return None, (err or "no output from sr_cli").strip()
+        if attempt + 1 < SRL_READ_ATTEMPTS:
+            time.sleep(SRL_READ_SETTLE_SECONDS)
+    if not out:
         return False, f"no output from sr_cli: {err}"
     try:
         blob = json.loads(out)

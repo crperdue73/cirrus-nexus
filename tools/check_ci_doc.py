@@ -267,6 +267,7 @@ LOCAL_ONLY = [
     (SECURITY, "check_isolation_settle"),
     (SECURITY, "check_one_grade_per_submit"),
     (SECURITY, "check_route_settle"),
+    (SECURITY, "check_srl_read_settle"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").
