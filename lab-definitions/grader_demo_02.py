@@ -223,24 +223,26 @@ def _node_ip_ok(container, ip, dev, prefixlen=24):
     return False, f"{ip} not found on {dev}"
 
 
-def _route_ok(container, node):
-    """True if the node has exactly the required static route (dest/prefix via gateway).
+# A routing table that cannot be read yet is retried, a WRONG route is not:
+# see _route_ok.  Added 2026-12-22 (RUN 259).
+ROUTE_SETTLE_ATTEMPTS = 3
+ROUTE_SETTLE_SECONDS = 2.0
 
-    Reads the kernel routing table (`ip route`), not the ping. Returns (ok, detail);
-    ok is None when the table cannot be read at all (missing link / stopped node).
+
+def _read_route_table(container):
+    """(rc, out, err) for one `ip route` read -- no settle, one exec."""
+    return _exec(container, "ip route 2>&1 || true")
+
+
+def _route_verdict(out, want):
+    """(state, detail) for one routing-table read, given the required route.
+
+    state is 'ok' when the exact dest/prefixlen/via route is present, 'wrong'
+    when the table was read and the route is absent or different (a verdict
+    about the configuration), 'unreadable' when there is no table to judge.
     """
-    want = REQUIRED_ROUTES.get(node)
-    if not want:
-        return True, "no route required"
-    rc, out, err = _exec(container, "ip route 2>&1 || true")
-    if rc != 0 or not out:
-        if _node_stopped(container):
-            return None, "the node is not running"
-        if _iface_missing(container, "eth1"):
-            return None, ("eth1 does not exist on this node \u2014 its link is gone. "
-                          "Nothing can be read from it, so this is not a verdict "
-                          "about your configuration." + ADVICE)
-        return False, f"could not read the routing table: {err or 'no output'}"
+    if not out:
+        return "unreadable", "no output"
     same_dest_wrong_mask = None
     for line in out.splitlines():
         parts = line.split()
@@ -259,13 +261,64 @@ def _route_ok(container, node):
                 via = parts[i + 1]
         if d == want["dest"]:
             if plen == str(want["prefixlen"]) and via == want["via"]:
-                return True, f"route {want['dest']}/{want['prefixlen']} via {want['via']}"
+                return "ok", f"route {want['dest']}/{want['prefixlen']} via {want['via']}"
             same_dest_wrong_mask = f"{d}/{plen}" + (f" via {via}" if via else "")
     if same_dest_wrong_mask:
-        return False, (f"route to {want['dest']} is {same_dest_wrong_mask}, expected "
-                       f"{want['dest']}/{want['prefixlen']} via {want['via']}")
-    return False, (f"no {want['dest']}/{want['prefixlen']} route via {want['via']} "
-                   f"(the table has: {'; '.join(l.strip() for l in out.splitlines()[:6])})")
+        return "wrong", (f"route to {want['dest']} is {same_dest_wrong_mask}, expected "
+                          f"{want['dest']}/{want['prefixlen']} via {want['via']}")
+    return "wrong", (f"no {want['dest']}/{want['prefixlen']} route via {want['via']} "
+                     f"(the table has: {'; '.join(l.strip() for l in out.splitlines()[:6])})")
+
+
+def _route_ok(container, node):
+    """True if the node has exactly the required static route (dest/prefix via gateway).
+
+    Reads the kernel routing table (`ip route`), not the ping. Returns (ok, detail);
+    ok is None when the table cannot be read at all (missing link / stopped node).
+
+    A MISS IS RETRIED, A WRONG ROUTE IS NOT (RUN 259). The same grade-too-soon
+    race the ping probe had (notes/lab-sweep-summary.md): a grade that lands a
+    few seconds after deploy can read an empty/not-yet-populated routing table
+    on a node whose configuration is correct, and the one-shot read called that
+    "you have no route". So an unreadable table (or no output at all) is retried
+    ROUTE_SETTLE_ATTEMPTS times with ROUTE_SETTLE_SECONDS between; a routing
+    table that WAS read and simply does not contain the route (or has the wrong
+    mask/next-hop) is a real verdict and returns immediately.
+    """
+    want = REQUIRED_ROUTES.get(node)
+    if not want:
+        return True, "no route required"
+    out = ""
+    err = ""
+    state = "unreadable"
+    detail = ""
+    for attempt in range(ROUTE_SETTLE_ATTEMPTS):
+        rc, out, err = _read_route_table(container)
+        if rc == 0 and out:
+            state, detail = _route_verdict(out, want)
+            if state == "ok":
+                return True, detail
+            if state == "wrong":
+                # The table was read and the route is absent or different: that
+                # is a verdict about the configuration, not a settling race.
+                break
+        # An unreadable table is ambiguous: the node may be stopped, its link
+        # may be gone, or it may simply not have finished settling.  A stopped
+        # node or a missing link is not a settling race -- refuse on the first
+        # read instead of sleeping on a node that can never answer.
+        if _node_stopped(container):
+            return None, "the node is not running"
+        if _iface_missing(container, "eth1"):
+            return None, ("eth1 does not exist on this node \u2014 its link is gone. "
+                          "Nothing can be read from it, so this is not a verdict "
+                          "about your configuration." + ADVICE)
+        if attempt + 1 < ROUTE_SETTLE_ATTEMPTS:
+            time.sleep(ROUTE_SETTLE_SECONDS)
+    if state == "wrong":
+        return False, detail
+    if state == "ok":
+        return True, detail
+    return False, f"could not read the routing table: {err or 'no output'}"
 
 
 def _ip_forward_ok(container):
