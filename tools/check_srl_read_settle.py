@@ -204,6 +204,269 @@ def exercise(label: str, module) -> None:
           "= _srl_bridge_ok(container, node)" in src, "grade() must use the settled read")
 
 
+
+# ---------------------------------------------------------------------------
+# demo-03: _srl_vlans_ok (summary + per-vlan interfaces) and
+#          _srl_vlan_mac_isolation_ok (per-vlan bridge table)
+# ---------------------------------------------------------------------------
+
+VLANS_SUMMARY_OK = """\
+network-instance summary
+  default   default   ok
+  vlan10    default   ok
+  vlan20    default   ok
+"""
+
+
+def _iface_json(ports):
+    return ('{"Network Interfaces": [%s]}'
+            % ", ".join('{"Interface": "%s"}' % p for p in ports))
+
+
+VLANS_IF_OK = {"vlan10": _iface_json(["ethernet-1/1.0", "ethernet-1/2.0"]),
+               "vlan20": _iface_json(["ethernet-1/3.0", "ethernet-1/4.0"])}
+MAC_OK = ('{"Network": [{"Mac table": [{"Address": "aa:bb:cc:dd:ee:01",'
+          ' "Destination": "ethernet-1/1.0", "Type": "learned"}]}]}')
+MAC_OK_20 = ('{"Network": [{"Mac table": [{"Address": "aa:bb:cc:dd:ee:02",'
+             ' "Destination": "ethernet-1/3.0", "Type": "learned"}]}]}')
+
+
+class FakeDocker3(FakeDocker):
+    """Answers demo-03's three sr_cli reads from sequences."""
+
+    def __init__(self, summary=None, ifaces=None, mac=None, kind="nokia_srlinux",
+                 stopped=False):
+        super().__init__(kind=kind, stopped=stopped)
+        self.summary = list(summary or [])
+        self.ifaces = {k: (list(v) if isinstance(v, list) else [v])
+                       for k, v in (ifaces or {}).items()}
+        self.mac = mac if isinstance(mac, dict) else {"vlan10": list(mac or []),
+                                                    "vlan20": list(mac or [])}
+        self.n_reads = 0
+        self.iface_reads = {"vlan10": 0, "vlan20": 0}
+        self.mac_reads = 0
+        self.calls: list[str] = []
+
+    def __call__(self, argv, *a, **kw):
+        cmd = " ".join(argv)
+        self.calls.append(cmd)
+        if "inspect" in cmd and "clab-node-kind" in cmd:
+            return subprocess.CompletedProcess(
+                args=argv, returncode=0, stdout=self.kind + "\n", stderr="")
+        if self.stopped:
+            return subprocess.CompletedProcess(
+                args=argv, returncode=1, stdout="",
+                stderr="Error response from daemon: container c is not running")
+        if "network-instance summary" in cmd:
+            self.n_reads += 1
+            n = self.n_reads
+            return subprocess.CompletedProcess(
+                args=argv, returncode=0,
+                stdout=self.summary[min(n, len(self.summary)) - 1] if self.summary else "",
+                stderr="")
+        for vlan in ("vlan10", "vlan20"):
+            if "network-instance %s interfaces" % vlan in cmd:
+                seq = self.ifaces.get(vlan, [])
+                self.iface_reads[vlan] += 1
+                k = self.iface_reads[vlan]
+                out = seq[min(k, len(seq)) - 1] if seq else ""
+                return subprocess.CompletedProcess(args=argv, returncode=0,
+                                                   stdout=out, stderr="")
+            if "network-instance %s bridge-table mac-table" % vlan in cmd:
+                seq = self.mac.get(vlan, [])
+                self.mac_reads += 1
+                key = self.mac_reads  # per-vlan seq indexing below
+                self._mac_k = getattr(self, "_mac_k", {})
+                self._mac_k[vlan] = self._mac_k.get(vlan, 0) + 1
+                k = self._mac_k[vlan]
+                out = seq[min(k, len(seq)) - 1] if seq else ""
+                return subprocess.CompletedProcess(args=argv, returncode=0,
+                                                   stdout=out, stderr="")
+        return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+
+
+def exercise_demo_03(module) -> None:
+    label = "grader_demo_03"
+    attempts = getattr(module, "SRL_READ_ATTEMPTS", 1)
+    settle = getattr(module, "SRL_READ_SETTLE_SECONDS", 0)
+    check(f"{label}: SRL_READ_ATTEMPTS is bounded and > 1",
+          1 < attempts <= 5, f"SRL_READ_ATTEMPTS={attempts}")
+    check(f"{label}: SRL_READ_SETTLE is short (<= 5s)", 0 < settle <= 5, f"settle={settle}")
+
+    def probe_vlans(summary=None, ifaces=None):
+        fake = FakeDocker3(summary=summary, ifaces=ifaces)
+        real_run = subprocess.run
+        real_sleep = module.time.sleep
+        slept: list[float] = []
+        module.time.sleep = lambda s: slept.append(s)
+        subprocess.run = fake  # type: ignore[assignment]
+        try:
+            ok, detail = module._srl_vlans_ok("clab-test-sw1")
+        finally:
+            subprocess.run = real_run  # type: ignore[assignment]
+            module.time.sleep = real_sleep
+        return ok, detail, fake.n_reads, slept
+
+    ok, d, n, sl = probe_vlans(summary=["", VLANS_SUMMARY_OK], ifaces=VLANS_IF_OK)
+    check(f"{label}: empty-then-correct vlan summary is OK (the FALSE FAIL case)",
+          ok is True, f"ok={ok} detail={d}")
+    check(f"{label}: it took a second summary read", n == 2, f"n={n}")
+
+    ok, d, n, sl = probe_vlans(summary=[VLANS_SUMMARY_OK], ifaces=VLANS_IF_OK)
+    check(f"{label}: a correct summary is one read, no settle",
+          ok is True and n == 1 and not sl, f"ok={ok} n={n} slept={sl}")
+
+    ok, d, n, sl = probe_vlans(summary=["network-instance summary\n  default ok\n"],
+                               ifaces=VLANS_IF_OK)
+    check(f"{label}: a read summary missing vlan10 is NOT ok (control)", ok is False,
+          f"ok={ok} detail={d}")
+    check(f"{label}: a missing vlan in a READ summary -- no retry, no sleep",
+          n == 1 and not sl, f"n={n} slept={sl}")
+
+    ok, d, n, sl = probe_vlans(summary=[""], ifaces=VLANS_IF_OK)
+    check(f"{label}: always-empty summary is NOT ok (control)", ok is False, f"ok={ok}")
+    check(f"{label}: always-empty summary read SRL_READ_ATTEMPTS times",
+          n == attempts, f"n={n} attempts={attempts}")
+    check(f"{label}: always-empty summary slept (attempts-1) times",
+          len(sl) == attempts - 1, f"slept={sl}")
+
+    fake = FakeDocker3(summary=[VLANS_SUMMARY_OK], ifaces=VLANS_IF_OK, stopped=True)
+    real_run = subprocess.run
+    real_sleep = module.time.sleep
+    slept = []
+    module.time.sleep = lambda s: slept.append(s)
+    subprocess.run = fake  # type: ignore[assignment]
+    try:
+        ok, d = module._srl_vlans_ok("clab-test-sw1")
+    finally:
+        subprocess.run = real_run  # type: ignore[assignment]
+        module.time.sleep = real_sleep
+    check(f"{label}: a stopped switch is refused, not a verdict", ok is None,
+          f"ok={ok} detail={d}")
+    check(f"{label}: a stopped switch is refused without sleeping", not slept,
+          f"slept={slept}")
+
+    # mac-table read (isolation evidence): same rule
+    def probe_mac(mac=None):
+        fake = FakeDocker3(mac=mac)
+        real_run = subprocess.run
+        real_sleep = module.time.sleep
+        slept = []
+        module.time.sleep = lambda s: slept.append(s)
+        subprocess.run = fake  # type: ignore[assignment]
+        try:
+            ok, d = module._srl_vlan_mac_isolation_ok("clab-test-sw1")
+        finally:
+            subprocess.run = real_run  # type: ignore[assignment]
+            module.time.sleep = real_sleep
+        return ok, d, slept
+
+    ok, d, sl = probe_mac(mac={"vlan10": ["", MAC_OK], "vlan20": ["", MAC_OK_20]})
+    check(f"{label}: empty-then-correct mac-table read is OK", ok is True,
+          f"ok={ok} detail={d}")
+    ok, d, sl = probe_mac(mac={"vlan10": ['{"Network": [{"Mac table": [{"Address": "x",'
+                                           ' "Destination": "ethernet-1/4.0", "Type": "learned"}]}]}'],
+                               "vlan20": [MAC_OK_20]})
+    check(f"{label}: a read mac-table with a cross-VLAN entry is NOT ok (control)",
+          ok is False, f"ok={ok} detail={d}")
+
+    src = Path(module.__file__).read_text()
+    check(f"{label}: _srl_vlans_ok reads through the settling helper",
+          "_srl_read(" in src and "_srl_vlans_ok" in src, "_srl_read helper must be used")
+
+
+# ---------------------------------------------------------------------------
+# demo-04: _sr_json -> _trunk_ok
+# ---------------------------------------------------------------------------
+
+TRUNK_OK = {
+    "interfaces": [{
+        "name": "ethernet-1/5",
+        "subinterfaces": [
+            {"index": 10, "encapsulation": "vlan-id 10", "oper-state": "up",
+             "interface type": "bridged",
+             "network-instance": [{"name": "vlan10"}]},
+            {"index": 20, "encapsulation": "vlan-id 20", "oper-state": "up",
+             "interface type": "bridged",
+             "network-instance": [{"name": "vlan20"}]},
+        ]}]}
+TRUNK_WRONG = {"interfaces": [{"name": "ethernet-1/5", "subinterfaces": []}]}
+
+
+def exercise_demo_04(module) -> None:
+    import json as _json
+    label = "grader_demo_04"
+    attempts = getattr(module, "SRL_READ_ATTEMPTS", 1)
+    settle = getattr(module, "SRL_READ_SETTLE_SECONDS", 0)
+    check(f"{label}: SRL_READ_ATTEMPTS is bounded and > 1",
+          1 < attempts <= 5, f"SRL_READ_ATTEMPTS={attempts}")
+    check(f"{label}: SRL_READ_SETTLE is short (<= 5s)", 0 < settle <= 5, f"settle={settle}")
+
+    def probe_trunk(seq, stopped=False):
+        class F(FakeDocker):
+            def __init__(self):
+                super().__init__(kind="nokia_srlinux", stopped=stopped)
+                self.reads = 0
+
+            def __call__(self, argv, *a, **kw):
+                cmd = " ".join(argv)
+                if "inspect" in cmd and "clab-node-kind" in cmd:
+                    return subprocess.CompletedProcess(
+                        args=argv, returncode=0, stdout=self.kind + "\n", stderr="")
+                if self.stopped:
+                    return subprocess.CompletedProcess(
+                        args=argv, returncode=1, stdout="",
+                        stderr="Error response from daemon: container c is not running")
+                if "show interface ethernet-1/5" in cmd:
+                    self.reads += 1
+                    n = self.reads
+                    return subprocess.CompletedProcess(
+                        args=argv, returncode=0,
+                        stdout=seq[min(n, len(seq)) - 1] if seq else "", stderr="")
+                return subprocess.CompletedProcess(args=argv, returncode=0, stdout="",
+                                                   stderr="")
+
+        fake = F()
+        real_run = subprocess.run
+        real_sleep = module.time.sleep
+        slept: list[float] = []
+        module.time.sleep = lambda s: slept.append(s)
+        subprocess.run = fake  # type: ignore[assignment]
+        try:
+            ok, d = module._trunk_ok("clab-test-sw1", "sw1")
+        finally:
+            subprocess.run = real_run  # type: ignore[assignment]
+            module.time.sleep = real_sleep
+        return ok, d, fake.reads, slept
+
+    ok, d, n, sl = probe_trunk(["", _json.dumps(TRUNK_OK)])
+    check(f"{label}: empty-then-correct trunk read is OK (the FALSE FAIL case)",
+          ok is True, f"ok={ok} detail={d}")
+    check(f"{label}: it took a second trunk read", n == 2, f"n={n}")
+
+    ok, d, n, sl = probe_trunk([_json.dumps(TRUNK_OK)])
+    check(f"{label}: a correct trunk read is one read, no settle",
+          ok is True and n == 1 and not sl, f"ok={ok} n={n} slept={sl}")
+
+    ok, d, n, sl = probe_trunk([_json.dumps(TRUNK_WRONG), _json.dumps(TRUNK_OK)])
+    check(f"{label}: a read answer with no tagged subifaces is NOT ok (control)",
+          ok is False, f"ok={ok} detail={d}")
+    check(f"{label}: a wrong trunk in a READ answer -- no retry, no sleep",
+          n == 1 and not sl, f"n={n} slept={sl}")
+
+    ok, d, n, sl = probe_trunk([""])
+    check(f"{label}: always-empty trunk read is NOT ok (control)", ok is False, f"ok={ok}")
+    check(f"{label}: always-empty trunk read SRL_READ_ATTEMPTS times",
+          n == attempts, f"n={n} attempts={attempts}")
+    check(f"{label}: always-empty trunk read slept (attempts-1) times",
+          len(sl) == attempts - 1, f"slept={sl}")
+
+    ok, d, n, sl = probe_trunk([_json.dumps(TRUNK_OK)], stopped=True)
+    check(f"{label}: a stopped switch is refused, not a verdict", ok is None,
+          f"ok={ok} detail={d}")
+    check(f"{label}: a stopped switch is refused without sleeping", not sl, f"slept={sl}")
+
+
 def main() -> int:
     try:
         m = importlib.import_module("grader_demo_01_srl")
@@ -212,6 +475,20 @@ def main() -> int:
         print("\n0 PASS, 1 FAIL")
         return 1
     exercise("grader_demo_01_srl", m)
+
+    try:
+        m3 = importlib.import_module("grader_demo_03")
+    except Exception as exc:  # noqa: BLE001
+        print(f"FAIL  could not import grader_demo_03: {exc}")
+        return 1
+    exercise_demo_03(m3)
+
+    try:
+        m4 = importlib.import_module("grader_demo_04")
+    except Exception as exc:  # noqa: BLE001
+        print(f"FAIL  could not import grader_demo_04: {exc}")
+        return 1
+    exercise_demo_04(m4)
 
     passes = sum(1 for ok, _, _ in RESULTS if ok)
     fails = [(n, d) for ok, n, d in RESULTS if not ok]

@@ -255,9 +255,27 @@ def _refuse_switch_unreadable(node, detail):
     }
 
 
+# A switch read that has not settled yet is retried, not called a wrong config.
+# Added 2026-12-22 (RUN 261): _sr_json runs sr_cli ONCE, so a grade landing a few
+# seconds after deploy can read the switch before SR Linux has finished applying
+# its config -- the grade-too-soon window RUN 256/257/259/260 closed for the ping,
+# isolation, route and demo-01 switch reads.  Only an UNREADABLE (empty) answer is
+# retried; a read answer is a verdict and returns immediately.
+SRL_READ_ATTEMPTS = 3
+SRL_READ_SETTLE_SECONDS = 2.0
+
+
 def _sr_json(container, query):
     """Run an sr_cli --output-format json query; returns (blob_or_None, detail)."""
-    rc, out, err = _exec(container, "sr_cli --output-format json %s 2>&1" % query)
+    out, err, rc = "", "", 0
+    for attempt in range(SRL_READ_ATTEMPTS):
+        rc, out, err = _exec(container, "sr_cli --output-format json %s 2>&1" % query)
+        if rc == 127 or out:
+            break
+        if _switch_not_examinable(container):
+            break
+        if attempt + 1 < SRL_READ_ATTEMPTS:
+            time.sleep(SRL_READ_SETTLE_SECONDS)
     if rc == 127:
         return "not_srlinux", "sr_cli not available \u2014 node is not an SR Linux switch"
     if not out:

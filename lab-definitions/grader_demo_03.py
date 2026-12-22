@@ -278,6 +278,35 @@ def _refuse_switch_unreadable(node, detail):
     }
 
 
+# A switch read that has not settled yet is retried, not called a wrong config.
+# Added 2026-12-22 (RUN 261): the reads below run sr_cli ONCE. A grade that lands a
+# few seconds after deploy can read the switch before SR Linux has finished
+# applying its network-instances -- the same grade-too-soon window RUN 256/257/259/260
+# closed for the ping, isolation, route and demo-01 switch reads.  Only an UNREADABLE
+# (empty) answer is retried; a read answer is a verdict and returns immediately.
+SRL_READ_ATTEMPTS = 3
+SRL_READ_SETTLE_SECONDS = 2.0
+
+
+def _srl_read(container, cmd):
+    """Run one sr_cli read, retrying ONLY an empty/unreadable answer.
+
+    Returns (rc, out, err).  Stops the first time the switch answers with output or
+    the container is not examinable (None is returned in `err` by the caller's probe);
+    bounded by SRL_READ_ATTEMPTS with SRL_READ_SETTLE_SECONDS between tries.
+    """
+    out, err, rc = "", "", 0
+    for attempt in range(SRL_READ_ATTEMPTS):
+        rc, out, err = _exec(container, cmd)
+        if rc == 127 or out:
+            return rc, out, err
+        if _switch_not_examinable(container):
+            return rc, out, err
+        if attempt + 1 < SRL_READ_ATTEMPTS:
+            time.sleep(SRL_READ_SETTLE_SECONDS)
+    return rc, out, err
+
+
 def _srl_vlans_ok(container):
     """True if `container` is a REAL SR Linux switch with both VLAN network-instances enabled.
     ok is None when the switch could not be examined at all."""
@@ -286,7 +315,7 @@ def _srl_vlans_ok(container):
         if _switch_not_examinable(container):
             return None, "the container for this switch does not exist or is not running"
         return False, f"not a real SR Linux switch (clab-node-kind={kind or 'absent'})"
-    rc, out, err = _exec(container, "sr_cli 'show network-instance summary' 2>&1")
+    rc, out, err = _srl_read(container, "sr_cli 'show network-instance summary' 2>&1")
     if rc == 127:
         return False, "sr_cli not available \u2014 node is not an SR Linux switch"
     if not out:
@@ -302,7 +331,7 @@ def _srl_vlans_ok(container):
     # bridge-domain breaks the isolation and must not be credited.
     import json as _json
     for vlan, want in SWITCH_VLAN_PORTS.items():
-        rc2, out2, err2 = _exec(
+        rc2, out2, err2 = _srl_read(
             container,
             "sr_cli --output-format json 'show network-instance %s interfaces' 2>&1" % vlan)
         if rc2 == 127:
@@ -345,7 +374,7 @@ def _srl_vlan_mac_isolation_ok(container):
     """
     import json as _json
     for vlan, want in SWITCH_VLAN_PORTS.items():
-        rc, out, err = _exec(
+        rc, out, err = _srl_read(
             container,
             "sr_cli --output-format json 'show network-instance %s bridge-table mac-table all' 2>&1" % vlan)
         if rc == 127:
