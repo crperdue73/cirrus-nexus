@@ -378,6 +378,35 @@ def _container_kind(container):
         return ""
 
 
+# A switch read that has not settled yet is retried, not called a wrong config.
+# Added 2026-12-22 (RUN 262): the reads below run sr_cli ONCE, so a grade landing in
+# the first seconds after deploy can read the switch before SR Linux has finished
+# applying its config -- the grade-too-soon window RUN 256/257/259/260/261 closed for
+# the ping, isolation, route, demo-01 and demo-03/demo-04 switch reads. Only an
+# UNREADABLE (empty) answer is retried; a read answer is a verdict.
+SRL_READ_ATTEMPTS = 3
+SRL_READ_SETTLE_SECONDS = 2.0
+
+
+def _srl_read(container, cmd):
+    """Run one sr_cli read, retrying ONLY an empty/unreadable answer.
+
+    Returns (rc, out, err). Stops the first time the switch answers with output, or
+    when the container is not examinable (the caller's probe turns that into a
+    refusal); bounded by SRL_READ_ATTEMPTS with SRL_READ_SETTLE_SECONDS between tries.
+    """
+    out, err, rc = "", "", 0
+    for attempt in range(SRL_READ_ATTEMPTS):
+        rc, out, err = _exec(container, cmd)
+        if rc == 127 or out:
+            return rc, out, err
+        if _switch_not_examinable(container):
+            return rc, out, err
+        if attempt + 1 < SRL_READ_ATTEMPTS:
+            time.sleep(SRL_READ_SETTLE_SECONDS)
+    return rc, out, err
+
+
 def _srl_irb_ok(container, ip):
     """True if `container` is a REAL SR Linux switch with `ip` on irb0.0.
 
@@ -395,7 +424,7 @@ def _srl_irb_ok(container, ip):
             return None, "the container for this switch does not exist or is not running"
         return False, ("not a real SR Linux switch "
                        f"(clab-node-kind={kind or 'absent'})")
-    rc, out, err = _exec(container, "sr_cli 'show interface irb0' 2>&1")
+    rc, out, err = _srl_read(container, "sr_cli 'show interface irb0' 2>&1")
     if rc == 127:
         return False, "sr_cli not available — node is not an SR Linux switch"
     if not out:
@@ -421,7 +450,7 @@ def _srl_bridge_ok(container, node):
     does not work. ok is None when the switch could not be examined at all.
     Returns (ok, detail).
     """
-    rc, out, err = _exec(
+    rc, out, err = _srl_read(
         container,
         "sr_cli --output-format json 'show network-instance mac-vrf-1 interfaces' 2>&1")
     if rc == 127:

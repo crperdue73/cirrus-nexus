@@ -467,6 +467,112 @@ def exercise_demo_04(module) -> None:
     check(f"{label}: a stopped switch is refused without sleeping", not sl, f"slept={sl}")
 
 
+
+# ---------------------------------------------------------------------------
+# demo-02: _srl_irb_ok (irb0) and _srl_bridge_ok (mac-vrf-1 interfaces)
+# ---------------------------------------------------------------------------
+
+class FakeDocker2(FakeDocker):
+    """Answers demo-02's two sr_cli reads from sequences."""
+
+    def __init__(self, irb=None, bridge=None, kind="nokia_srlinux", stopped=False):
+        super().__init__(kind=kind, stopped=stopped)
+        self.irb = list(irb or [])
+        self.bridge = list(bridge or [])
+        self.irb_k = 0
+        self.bridge_k = 0
+
+    def __call__(self, argv, *a, **kw):
+        cmd = " ".join(argv)
+        if "inspect" in cmd and "clab-node-kind" in cmd:
+            return subprocess.CompletedProcess(
+                args=argv, returncode=0, stdout=self.kind + "\n", stderr="")
+        if self.stopped:
+            return subprocess.CompletedProcess(
+                args=argv, returncode=1, stdout="",
+                stderr="Error response from daemon: container c is not running")
+        if "show interface irb0" in cmd:
+            self.irb_k += 1
+            out = self.irb[min(self.irb_k, len(self.irb)) - 1] if self.irb else ""
+            return subprocess.CompletedProcess(args=argv, returncode=0,
+                                               stdout=out, stderr="")
+        if "mac-vrf-1 interfaces" in cmd:
+            self.bridge_k += 1
+            out = self.bridge[min(self.bridge_k, len(self.bridge)) - 1] if self.bridge else ""
+            return subprocess.CompletedProcess(args=argv, returncode=0,
+                                               stdout=out, stderr="")
+        return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+
+
+def exercise_demo_02(module) -> None:
+    label = "grader_demo_02"
+    attempts = getattr(module, "SRL_READ_ATTEMPTS", 1)
+    settle = getattr(module, "SRL_READ_SETTLE_SECONDS", 0)
+    check(f"{label}: SRL_READ_ATTEMPTS is bounded and > 1",
+          1 < attempts <= 5, f"SRL_READ_ATTEMPTS={attempts}")
+    check(f"{label}: SRL_READ_SETTLE is short (<= 5s)", 0 < settle <= 5, f"settle={settle}")
+
+    def probe(fn, **kw):
+        fake = FakeDocker2(**kw)
+        real_run = subprocess.run
+        real_sleep = module.time.sleep
+        slept: list[float] = []
+        module.time.sleep = lambda s: slept.append(s)
+        subprocess.run = fake  # type: ignore[assignment]
+        try:
+            ok, detail = fn("clab-test-sw1")
+        finally:
+            subprocess.run = real_run  # type: ignore[assignment]
+            module.time.sleep = real_sleep
+        return ok, detail, fake, slept
+
+    ok, d, f, sl = probe(lambda c: module._srl_irb_ok(c, "10.0.2.254"),
+                         irb=["", IRB_OK.replace("10.0.1.254", "10.0.2.254")])
+    check(f"{label}: empty-then-correct IRB read is OK (the FALSE FAIL case)",
+          ok is True, f"ok={ok} detail={d}")
+    check(f"{label}: it took a second IRB read", f.irb_k == 2, f"n={f.irb_k}")
+
+    ok, d, f, sl = probe(lambda c: module._srl_irb_ok(c, "10.0.2.254"),
+                         irb=[IRB_OK.replace("10.0.1.254", "10.0.2.254")])
+    check(f"{label}: a correct IRB read is one read, no settle",
+          ok is True and f.irb_k == 1 and not sl, f"ok={ok} n={f.irb_k} slept={sl}")
+
+    ok, d, f, sl = probe(lambda c: module._srl_irb_ok(c, "10.0.2.254"),
+                         irb=[IRB_WRONG, IRB_OK])
+    check(f"{label}: an IRB without the address is NOT ok (control)", ok is False,
+          f"ok={ok} detail={d}")
+    check(f"{label}: a wrong address is a verdict -- no retry, no sleep",
+          f.irb_k == 1 and not sl, f"n={f.irb_k} slept={sl}")
+
+    ok, d, f, sl = probe(lambda c: module._srl_irb_ok(c, "10.0.2.254"), irb=[""])
+    check(f"{label}: always-empty IRB is NOT ok (control)", ok is False, f"ok={ok}")
+    check(f"{label}: always-empty IRB read SRL_READ_ATTEMPTS times",
+          f.irb_k == attempts, f"n={f.irb_k} attempts={attempts}")
+    check(f"{label}: always-empty IRB slept (attempts-1) times",
+          len(sl) == attempts - 1, f"slept={sl}")
+
+    ok, d, f, sl = probe(lambda c: module._srl_irb_ok(c, "10.0.2.254"),
+                         irb=[IRB_OK], stopped=True)
+    check(f"{label}: a stopped switch is refused, not a verdict", ok is None,
+          f"ok={ok} detail={d}")
+    check(f"{label}: a stopped switch is refused without sleeping", not sl, f"slept={sl}")
+
+    ok, d, f, sl = probe(lambda c: module._srl_bridge_ok(c, "sw1"),
+                         bridge=["", BRIDGE_OK])
+    check(f"{label}: empty-then-correct bridge read is OK",
+          ok is True and f.bridge_k == 2, f"ok={ok} n={f.bridge_k} detail={d}")
+    ok, d, f, sl = probe(lambda c: module._srl_bridge_ok(c, "sw1"),
+                         bridge=[BRIDGE_MISSING, BRIDGE_OK])
+    check(f"{label}: a bridge missing a required port is NOT ok (control)",
+          ok is False, f"ok={ok} detail={d}")
+    check(f"{label}: a missing bridge port is a verdict -- no retry, no sleep",
+          f.bridge_k == 1 and not sl, f"n={f.bridge_k} slept={sl}")
+
+    src = Path(module.__file__).read_text()
+    check(f"{label}: the switch reads go through the settling helper",
+          "_srl_read(" in src, "_srl_read helper must be used")
+
+
 def main() -> int:
     try:
         m = importlib.import_module("grader_demo_01_srl")
@@ -475,6 +581,13 @@ def main() -> int:
         print("\n0 PASS, 1 FAIL")
         return 1
     exercise("grader_demo_01_srl", m)
+
+    try:
+        m2 = importlib.import_module("grader_demo_02")
+    except Exception as exc:  # noqa: BLE001
+        print(f"FAIL  could not import grader_demo_02: {exc}")
+        return 1
+    exercise_demo_02(m2)
 
     try:
         m3 = importlib.import_module("grader_demo_03")
