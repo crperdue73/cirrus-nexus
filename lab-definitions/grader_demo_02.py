@@ -321,11 +321,36 @@ def _route_ok(container, node):
     return False, f"could not read the routing table: {err or 'no output'}"
 
 
+# An ip_forward read that could not be READ is retried, a measured 0 is not.
+# Added 2026-12-23 (RUN 263): the same grade-too-soon family as _route_ok.
+IP_FORWARD_ATTEMPTS = 3
+IP_FORWARD_SETTLE_SECONDS = 2.0
+
+
 def _ip_forward_ok(container):
-    rc, out, err = _exec(container, "cat /proc/sys/net/ipv4/ip_forward")
-    if rc != 0:
-        return False, f"could not read ip_forward: {err}"
-    return out.strip() == "1", f"ip_forward={out.strip()}"
+    """(ok, detail) for r1's ip_forward -- (None, reason) when it cannot be read.
+
+    One `cat` used to decide: rc != 0 (a timeout, a busy daemon) returned
+    False, "could not read ip_forward: ...", and grade() printed
+    "IP forwarding OFF" -- a verdict about the student built from a read that
+    produced no answer. Same race family as _route_ok: an unreadable answer is
+    retried a bounded number of times with a short settle; if it never becomes
+    readable the answer is a REFUSAL (None), not a failed verdict. A file that
+    WAS read is a verdict either way: "0" fails immediately with no sleep.
+    """
+    if _node_stopped(container):
+        return None, "the node is not running"
+    out = ""
+    err = ""
+    for attempt in range(IP_FORWARD_ATTEMPTS):
+        rc, out, err = _exec(container, "cat /proc/sys/net/ipv4/ip_forward")
+        if rc == 0 and out.strip() != "":
+            return out.strip() == "1", f"ip_forward={out.strip()}"
+        if _node_stopped(container):
+            return None, "the node is not running"
+        if attempt + 1 < IP_FORWARD_ATTEMPTS:
+            time.sleep(IP_FORWARD_SETTLE_SECONDS)
+    return None, f"could not read ip_forward: {err or 'no output'}"
 
 
 # A failing ping is retried, a passing one is not: see _ping_from.
@@ -584,6 +609,20 @@ def grade(session, node):
                 addr_ok = False
                 passed = False
         fwd_ok, fwd_detail = _ip_forward_ok(container)
+        if fwd_ok is None:
+            if "not running" in fwd_detail:
+                return _refuse_node_stopped(node, container)
+            return {
+                "passed": False,
+                "score": 0,
+                "status": "refused",
+                "feedback": [
+                    f"\u26a0\ufe0f {node}: ip_forward could not be read ({fwd_detail}), so "
+                    f"IP forwarding is not getting a verdict — this is not a verdict "
+                    f"about your configuration. Re-check in a moment."
+                ],
+                "competencies": [],
+            }
         if fwd_ok:
             feedback.append(f"✅ r1: IP forwarding ON ({fwd_detail})")
             score += 0.2

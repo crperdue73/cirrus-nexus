@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 49 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 50 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -67,6 +67,7 @@ python3 tools/check_isolation_settle.py      # 49. the graders' must-not-reach (
 python3 tools/check_one_grade_per_submit.py   # 50. ONE submit grades each node once: grade_config hands the result it just computed to grade_all via `known`, so the requested node is not graded a second time (measured: one demo-03 pc-a submit = 6 node-grades / 10 settle cycles / 20s of sleep before, 6 cycles / 12s after); older grade_all(session)-only graders still called the old way, and the other declared nodes are still graded — local only
 python3 tools/check_route_settle.py            # 51. demo-02's `_route_ok` retries a routing table that has not settled (ROUTE_SETTLE_ATTEMPTS bounded reads, short settle) so an empty/not-yet-populated table is not read as "no route"; a READ table with a wrong mask or no such route is still a fast verdict (no retry, no sleep), a stopped node is refused without sleeping, and a correct table is one read — docker stubbed, local only
 python3 tools/check_srl_read_settle.py         # 52. the SR Linux switch reads (demo-01 `_srl_irb_ok` / `_srl_bridge_ok`, demo-02 `_srl_irb_ok` / `_srl_bridge_ok`, demo-03 `_srl_vlans_ok` / `_srl_vlan_mac_isolation_ok`, demo-04 `_sr_json` / `_trunk_ok`) retry an UNREADABLE answer (SRL_READ_ATTEMPTS bounded reads, short settle) so a switch that has not finished applying its IRB is not read as "10.0.1.254 not found on irb0.0"; a READ answer missing the address/port stays an immediate verdict (no retry, no sleep), an irb0.0-down answer is immediate, a stopped switch is refused without sleeping, and a correct read is one look — docker stubbed, local only
+python3 tools/check_ip_forward_settle.py       # 53. demo-02's `_ip_forward_ok` retries an UNREADABLE ip_forward read (IP_FORWARD_ATTEMPTS bounded reads, short settle) so an exec that timed out is not printed as "IP forwarding OFF"; a read of 0 is still an immediate verdict (no retry, no sleep), an unreadable read every time is a REFUSAL (status refused, not passed=False), a stopped node is refused without sleeping, and a 1 on the first read is one read — docker stubbed, local only
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 
