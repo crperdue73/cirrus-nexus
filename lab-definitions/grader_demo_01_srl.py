@@ -136,15 +136,30 @@ def _refuse_missing_link(node, detail):
     }
 
 
+# An address read that could not be READ is retried, a measured answer is not.
+# Added 2026-12-24 (RUN 264): the last one-shot read of the grade-too-soon family.
+NODE_IP_ATTEMPTS = 3
+NODE_IP_SETTLE_SECONDS = 2.0
+
 def _node_ip_ok(container, ip, dev, prefixlen=24):
     """True if `ip/prefixlen` is configured on `dev` (linux node).
 
-    Prefix length MATTERS. Before 2026-09-28 this compared only the address and
-    threw the mask away (`split("/")[0]`), so a student who typed
-    10.0.1.2/32 - a wrong mask that breaks reachability - was told
-    "10.0.1.2/24 present on eth1" and scored a full 1.0. The grader printed a
-    mask the student never entered and credited a broken config. Live-caught
-    2026-09-28 (run 49). A grader may not claim a mask it did not verify.
+    Prefix length MATTERS: a wrong mask is a failed verdict, not a pass.
+    (Before 2026-09-28 the mask was thrown away with split("/")[0], so a /32
+    read as a /24 and scored full credit. A grader may not claim a mask it did
+    not verify. Live-caught 2026-09-28, run 49.)
+
+    BusyBox `ip` (the Alpine host image) does NOT support `-j`/JSON, so we try
+    JSON first (iproute2 hosts), then fall back to a plain `ip addr show`.
+
+    An address read that could NOT be READ is retried, a measured answer is not.
+    (RUN 264, 2026-12-24: the last one-shot read of the grade-too-soon family.
+    One `ip addr` read whose exec timed out or came back empty printed
+    "could not read eth1 ... : timeout" as a FAILED address check -- a verdict
+    about the student built from a read that produced no answer. Same shape as
+    _route_ok / _ip_forward_ok / the SR Linux reads: settle, retry, and if it
+    is still unreadable return ok=None (a REFUSAL, "not a verdict about your
+    configuration") rather than False.)
     """
     # RUN 179: a MISSING interface is not a configuration verdict. Report it as a refusal
     # (the route renders refusals as 409 "Cannot grade") instead of "not found on <dev>".
@@ -155,34 +170,43 @@ def _node_ip_ok(container, ip, dev, prefixlen=24):
                       f"peer was stopped, or the lab was torn down). Nothing can be read from "
                       f"it, so this is not a verdict about your configuration." + ADVICE)
     want = f"{ip}/{prefixlen}"
-    rc, out, err = _exec(container, f"ip -j addr show {dev} 2>/dev/null || true")
-    if rc == 0 and out and out.lstrip().startswith(("[", "{")):
-        try:
-            data = json.loads(out)
-        except json.JSONDecodeError:
-            data = None
-        if data is not None:
-            for iface in data:
-                for addr in iface.get("addr_info", []):
-                    if addr.get("local") == ip:
-                        got = addr.get("prefixlen")
-                        if got == prefixlen:
-                            return True, f"{dev} has {want}"
-                        return False, f"{dev} has {ip}/{got}, expected {want}"
+    err = ""
+    for attempt in range(NODE_IP_ATTEMPTS):
+        rc, out, err = _exec(container, f"ip -j addr show {dev} 2>/dev/null || true")
+        if rc == 0 and out and out.lstrip().startswith(("[", "{")):
+            try:
+                data = json.loads(out)
+            except json.JSONDecodeError:
+                data = None
+            if data is not None:
+                for iface in data:
+                    for addr in iface.get("addr_info", []):
+                        if addr.get("local") == ip:
+                            got = addr.get("prefixlen")
+                            if got == prefixlen:
+                                return True, f"{dev} has {want}"
+                            return False, f"{dev} has {ip}/{got}, expected {want}"
+                return False, f"{ip} not found on {dev}"
+
+        # Fallback: plain text output (BusyBox ip). Match the address INCLUDING mask.
+        rc, out, err = _exec(container, f"ip addr show {dev} 2>&1 || true")
+        if rc == 0 and out:
+            for line in out.splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[0] in ("inet", "inet6"):
+                    spec = parts[1]
+                    if spec == want:
+                        return True, f"{dev} has {want}"
+                    if spec.split("/")[0] == ip:
+                        return False, f"{dev} has {spec}, expected {want}"
             return False, f"{ip} not found on {dev}"
 
-    rc, out, err = _exec(container, f"ip addr show {dev} 2>&1 || true")
-    if rc != 0 or not out:
-        return False, f"could not read {dev} on {container}: {err or 'no output'}"
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[0] in ("inet", "inet6"):
-            spec = parts[1]
-            if spec == want:
-                return True, f"{dev} has {want}"
-            if spec.split("/")[0] == ip:
-                return False, f"{dev} has {spec}, expected {want}"
-    return False, f"{ip} not found on {dev}"
+        # Neither read produced an answer: this is not a verdict. Settle and retry.
+        if _node_stopped(container):
+            return None, "the node is not running"
+        if attempt + 1 < NODE_IP_ATTEMPTS:
+            time.sleep(NODE_IP_SETTLE_SECONDS)
+    return None, f"could not read {dev} on {container}: {err or 'no output'}"
 
 
 # A failing ping is retried, a passing one is not: see _ping_from.
