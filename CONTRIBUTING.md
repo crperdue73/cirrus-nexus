@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 51 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 52 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -69,6 +69,7 @@ python3 tools/check_route_settle.py            # 51. demo-02's `_route_ok` retri
 python3 tools/check_srl_read_settle.py         # 52. the SR Linux switch reads (demo-01 `_srl_irb_ok` / `_srl_bridge_ok`, demo-02 `_srl_irb_ok` / `_srl_bridge_ok`, demo-03 `_srl_vlans_ok` / `_srl_vlan_mac_isolation_ok`, demo-04 `_sr_json` / `_trunk_ok`) retry an UNREADABLE answer (SRL_READ_ATTEMPTS bounded reads, short settle) so a switch that has not finished applying its IRB is not read as "10.0.1.254 not found on irb0.0"; a READ answer missing the address/port stays an immediate verdict (no retry, no sleep), an irb0.0-down answer is immediate, a stopped switch is refused without sleeping, and a correct read is one look — docker stubbed, local only
 python3 tools/check_ip_forward_settle.py       # 53. demo-02's `_ip_forward_ok` retries an UNREADABLE ip_forward read (IP_FORWARD_ATTEMPTS bounded reads, short settle) so an exec that timed out is not printed as "IP forwarding OFF"; a read of 0 is still an immediate verdict (no retry, no sleep), an unreadable read every time is a REFUSAL (status refused, not passed=False), a stopped node is refused without sleeping, and a 1 on the first read is one read — docker stubbed, local only
 python3 tools/check_node_ip_settle.py          # 54. the graders' `_node_ip_ok` (demo-01/02/03/04) retries an UNREADABLE `ip addr` read (NODE_IP_ATTEMPTS bounded reads, short settle) so an exec that timed out or came back empty is not printed as "expected 10.0.1.1/24 on eth1 — could not read eth1"; a READ address with the wrong mask or absent stays an immediate verdict (no retry, no sleep), an unreadable read every time is a REFUSAL (status refused, not passed=False), a stopped node is refused without sleeping, and a right address on the first read is one read — docker stubbed, local only
+python3 tools/check_iface_missing_settle.py    # 55. the graders' `_iface_missing` (demo-01/02/03/04) retries an UNREADABLE `ip link show` (LINK_READ_ATTEMPTS bounded reads, short settle) so a timed-out read is not answered as "eth1 does not exist on this node — its link is gone" (a "restart the lab" refusal built from no answer); an ANSWERED "does not exist" is still an immediate refusal with no retry and no sleep, a link that is seen is one read, a read that never becomes readable is None so the caller refuses with "could not read" instead of claiming the link is gone, a stopped node is refused while settling without burning every attempt, and demo-02's `_route_ok` follows the same three-state link check — docker stubbed, local only
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 

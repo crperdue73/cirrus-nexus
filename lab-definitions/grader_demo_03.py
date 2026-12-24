@@ -72,12 +72,41 @@ def _exec(container, cmd, timeout=20):
         return 127, "", "docker not available"
 
 
+# A link read that could not be READ is retried, a "does not exist" answer is not.
+# Added 2026-12-24 (RUN 265): the iface-missing guard was one-shot.  Its
+# `rc != 0 or not out` fallback could not tell "the link is really gone" from
+# "the read timed out", so a busy daemon at grade time produced the refusal
+# "eth1 does not exist on this node — its link is gone (a switch or peer was
+# stopped...)" — an assertion about the node built from a read that produced
+# NO answer, and one that tells the student to restart a perfectly good lab.
+LINK_READ_ATTEMPTS = 3
+LINK_READ_SETTLE_SECONDS = 2.0
+
+
 def _iface_missing(container, dev):
-    rc, out, err = _exec(container, f"ip link show {dev} 2>&1 || true")
-    blob = f"{out} {err}".lower()
-    if "does not exist" in blob or "can't find device" in blob or "cannot find device" in blob:
-        return True
-    return rc != 0 or not out
+    """True if `dev` is ANSWERED as absent; None if the read could not be made.
+
+    A missing device cannot be caused by misconfiguring it (you cannot delete
+    eth1 with `ip`), so it is never a verdict about the student's work — the
+    refusal text says so (RUN 179). But an unreadable `ip link show` (rc 124 /
+    empty stdout, a busy docker daemon during a deploy) is NOT an answer that
+    the device is absent. Same three-state shape as _node_ip_ok: True = the
+    answer says absent, False = the link was seen, None = no answer (the
+    caller refuses with "could not read", not a claim that the link is gone).
+    """
+    err = ""
+    for attempt in range(LINK_READ_ATTEMPTS):
+        rc, out, err = _exec(container, f"ip link show {dev} 2>&1 || true")
+        blob = f"{out} {err}".lower()
+        if "does not exist" in blob or "can't find device" in blob or "cannot find device" in blob:
+            return True
+        if rc == 0 and out:
+            return False
+        if _node_stopped(container):
+            return None
+        if attempt + 1 < LINK_READ_ATTEMPTS:
+            time.sleep(LINK_READ_SETTLE_SECONDS)
+    return None
 
 
 def _node_stopped(container):
@@ -156,7 +185,11 @@ def _node_ip_ok(container, ip, dev, prefixlen=24):
     # (the route renders refusals as 409 "Cannot grade") instead of "not found on <dev>".
     if _node_stopped(container):
         return None, "the node is not running"
-    if _iface_missing(container, dev):
+    missing = _iface_missing(container, dev)
+    if missing is None:
+        return None, (f"could not read {dev} on {container} \u2014 the link check got no "
+                      f"answer. This is not a verdict about your configuration.")
+    if missing:
         return None, (f"{dev} does not exist on this node \u2014 its link is gone (a switch or "
                       f"peer was stopped, or the lab was torn down). Nothing can be read from "
                       f"it, so this is not a verdict about your configuration." + ADVICE)

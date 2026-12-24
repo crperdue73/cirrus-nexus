@@ -102,22 +102,41 @@ ADVICE = (" Re-checking will NOT rebuild the link: restart the lab (End Lab, the
           "and reconfigure.")
 
 
-def _iface_missing(container, dev):
-    """True if `dev` does not exist on the node at ALL (so nothing can be read from it).
+# A link read that could not be READ is retried, a "does not exist" answer is not.
+# Added 2026-12-24 (RUN 265): the iface-missing guard was one-shot.  Its
+# `rc != 0 or not out` fallback could not tell "the link is really gone" from
+# "the read timed out", so a busy daemon at grade time produced the refusal
+# "eth1 does not exist on this node — its link is gone (a switch or peer was
+# stopped...)" — an assertion about the node built from a read that produced
+# NO answer, and one that tells the student to restart a perfectly good lab.
+LINK_READ_ATTEMPTS = 3
+LINK_READ_SETTLE_SECONDS = 2.0
 
-    Found live 2026-10-04 (run 179). containerlab wires the hosts to the switch with veth
-    pairs, so stopping a switch destroys its netns and takes the hosts' `eth1` with it. The
-    address check then fell through to "<ip> not found on eth1" -- asserting a fact about a
-    device that does not exist, which reads to a student as "you configured it wrong". A
-    missing device cannot be caused by misconfiguring it (you cannot delete eth1 with `ip`),
-    so it is never a verdict about their work. (The plain-output branch also swallows
-    `ip addr show`'s error because of the `|| true`, so the error text had to be read.)
+
+def _iface_missing(container, dev):
+    """True if `dev` is ANSWERED as absent; None if the read could not be made.
+
+    A missing device cannot be caused by misconfiguring it (you cannot delete
+    eth1 with `ip`), so it is never a verdict about the student's work — the
+    refusal text says so (RUN 179). But an unreadable `ip link show` (rc 124 /
+    empty stdout, a busy docker daemon during a deploy) is NOT an answer that
+    the device is absent. Same three-state shape as _node_ip_ok: True = the
+    answer says absent, False = the link was seen, None = no answer (the
+    caller refuses with "could not read", not a claim that the link is gone).
     """
-    rc, out, err = _exec(container, f"ip link show {dev} 2>&1 || true")
-    blob = f"{out} {err}".lower()
-    if "does not exist" in blob or "can't find device" in blob or "cannot find device" in blob:
-        return True
-    return rc != 0 or not out
+    err = ""
+    for attempt in range(LINK_READ_ATTEMPTS):
+        rc, out, err = _exec(container, f"ip link show {dev} 2>&1 || true")
+        blob = f"{out} {err}".lower()
+        if "does not exist" in blob or "can't find device" in blob or "cannot find device" in blob:
+            return True
+        if rc == 0 and out:
+            return False
+        if _node_stopped(container):
+            return None
+        if attempt + 1 < LINK_READ_ATTEMPTS:
+            time.sleep(LINK_READ_SETTLE_SECONDS)
+    return None
 
 
 def _node_stopped(container):
@@ -199,7 +218,11 @@ def _node_ip_ok(container, ip, dev, prefixlen=24):
     # (the route renders refusals as 409 "Cannot grade") instead of "not found on <dev>".
     if _node_stopped(container):
         return None, "the node is not running"
-    if _iface_missing(container, dev):
+    missing = _iface_missing(container, dev)
+    if missing is None:
+        return None, (f"could not read {dev} on {container} \u2014 the link check got no "
+                      f"answer. This is not a verdict about your configuration.")
+    if missing:
         return None, (f"{dev} does not exist on this node \u2014 its link is gone (a switch or "
                       f"peer was stopped, or the lab was torn down). Nothing can be read from "
                       f"it, so this is not a verdict about your configuration." + ADVICE)
@@ -328,7 +351,11 @@ def _route_ok(container, node):
         # read instead of sleeping on a node that can never answer.
         if _node_stopped(container):
             return None, "the node is not running"
-        if _iface_missing(container, "eth1"):
+        missing = _iface_missing(container, "eth1")
+        if missing is None:
+            return None, ("could not read eth1 on %s \u2014 the link check got no answer. "
+                          "This is not a verdict about your configuration." % container)
+        if missing:
             return None, ("eth1 does not exist on this node \u2014 its link is gone. "
                           "Nothing can be read from it, so this is not a verdict "
                           "about your configuration." + ADVICE)
