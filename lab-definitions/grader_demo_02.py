@@ -432,6 +432,17 @@ def _ping_from(container, target):
     return False, (out or "")
 
 
+# A node-kind inspect that could not be READ is retried; an answered kind is not.
+# Added 2026-12-24 (RUN 266): `_container_kind` was one-shot and returned "" on ANY
+# exception (timeout, docker daemon busy during a deploy).  "" is also what a
+# container whose kind label is absent returns, so the caller printed
+# "❌ sw1: not a real SR Linux switch (clab-node-kind=absent)" — a failed verdict about
+# the student's lab built from an inspect that produced no answer.  Same family as
+# _node_ip_ok (RUN 264) and _iface_missing (RUN 265).
+KIND_INSPECT_ATTEMPTS = 3
+KIND_INSPECT_SETTLE_SECONDS = 2.0
+
+
 def _container_kind(container):
     """The containerlab node KIND label for `container` (host-side docker inspect).
 
@@ -439,15 +450,37 @@ def _container_kind(container):
     changed from inside the container, so it distinguishes a real SR Linux switch from a plain
     container that merely *prints* switch-like text. (Added 2026-10-02: the switch check was
     output-only and could be satisfied by faking sr_cli output.)
+
+    Returns the kind string, "" when docker ANSWERED (rc 0, label absent — e.g. the
+    container is gone: "No such object"), or None when the inspect produced no answer
+    at all (timeout / rc != 0 with nothing useful) after KIND_INSPECT_ATTEMPTS reads.
+    None means "could not examine the node", never "not a real switch".
     """
-    try:
-        r = subprocess.run(
-            ["docker", "inspect", "-f", '{{ index .Config.Labels "clab-node-kind" }}', container],
-            capture_output=True, text=True, timeout=15,
-        )
-        return (r.stdout or "").strip()
-    except Exception:
-        return ""
+    for attempt in range(KIND_INSPECT_ATTEMPTS):
+        try:
+            r = subprocess.run(
+                ["docker", "inspect", "-f", '{{ index .Config.Labels "clab-node-kind" }}', container],
+                capture_output=True, text=True, timeout=15,
+            )
+        except Exception as err:
+            out = ""
+            rc = 124
+            errtext = str(err)
+        else:
+            out = (r.stdout or "").strip()
+            rc = r.returncode
+            errtext = (r.stderr or "")
+        if rc == 0 and out:
+            return out
+        blob = (out + " " + errtext).lower()
+        if "no such" in blob or "no such object" in blob or "no such container" in blob:
+            return ""
+        if rc == 0:
+            # docker answered; the label is empty / the template matched nothing
+            return ""
+        if attempt + 1 < KIND_INSPECT_ATTEMPTS:
+            time.sleep(KIND_INSPECT_SETTLE_SECONDS)
+    return None
 
 
 # A switch read that has not settled yet is retried, not called a wrong config.
@@ -487,6 +520,9 @@ def _srl_irb_ok(container, ip):
     not a real switch, which is exactly what we must report.
     """
     kind = _container_kind(container)
+    if kind is None:
+        return None, ("could not read the node kind of %s \u2014 the inspect got no "
+                      "answer, so this is not a verdict about your configuration." % container)
     if kind != "nokia_srlinux":
         # An ABSENT container returns empty output from inspect, so `kind` is "" — the same
         # thing a genuinely non-SR-Linux node would produce if its label were unreadable.
