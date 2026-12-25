@@ -12,6 +12,7 @@ import importlib
 import importlib.util
 import inspect
 import asyncio
+import contextvars
 import json
 import os
 import re
@@ -323,33 +324,38 @@ def _image_layers_sha(image_ref: str) -> str:
     trailing newline). A pipeline here would append a newline and produce a
     hash that disagrees with the installer's for the same image — the bug that
     made the published identity fail its own re-verification.
+
+    RUN 268: the read is memoized per request (see _memo_image_read). The layer
+    chain of an image id does not change inside one request; measured live
+    2026-12-25, a 2-session list ran this same read 8 times for 3 images.
     """
-    try:
-        layers = subprocess.run(
-            ["docker", "image", "inspect", image_ref,
-             "--format", "{{range .RootFS.Layers}}{{.}} {{end}}"],
-            capture_output=True, text=True, timeout=10,
-        )
-        if layers.returncode != 0:
+    def _read() -> str:
+        try:
+            layers = subprocess.run(
+                ["docker", "image", "inspect", image_ref,
+                 "--format", "{{range .RootFS.Layers}}{{.}} {{end}}"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if layers.returncode != 0:
+                return ""
+            # Match install.sh byte-for-byte. install.sh computes:
+            #   layers=$(docker image inspect ... --format '{{range .RootFS.Layers}}{{.}} {{end}}' | tr -d ' ')
+            #   printf '%s' "$layers" | sha256sum
+            # Two subtleties, both verified by execution here:
+            #   1. `tr -d ' '` deletes SPACES ONLY, leaving the daemon's trailing
+            #      newline.
+            #   2. command substitution `$(...)` STRIPS trailing newlines, so `$layers`
+            #      has NO trailing newline by the time `printf '%s'` hashes it.
+            # Net effect: hash of the space-stripped chain with trailing newlines
+            # removed. Reproduce exactly (`rstrip('\n')`, NOT `strip()` — an interior
+            # whitespace nuance would otherwise silently change the value).
+            chain = layers.stdout.replace(" ", "").rstrip("\n")
+            if not chain:
+                return ""
+            return hashlib.sha256(chain.encode()).hexdigest()
+        except Exception:
             return ""
-        # Match install.sh byte-for-byte. install.sh computes:
-        #   layers=$(docker image inspect ... --format '{{range .RootFS.Layers}}{{.}} {{end}}' | tr -d ' ')
-        #   printf '%s' "$layers" | sha256sum
-        # Two subtleties, both verified by execution here:
-        #   1. `tr -d ' '` deletes SPACES ONLY, leaving the daemon's trailing
-        #      newline.
-        #   2. command substitution `$(...)` STRIPS trailing newlines, so `$layers`
-        #      has NO trailing newline by the time `printf '%s'` hashes it.
-        # Net effect: hash of the space-stripped chain with trailing newlines
-        # removed. Reproduce exactly (`rstrip('\n')`, NOT `strip()` — an interior
-        # whitespace nuance would otherwise silently change the value).
-        chain = layers.stdout.replace(" ", "").rstrip("\n")
-        if not chain:
-            return ""
-        h = hashlib.sha256(chain.encode()).hexdigest()
-        return h
-    except Exception:
-        return ""
+    return _memo_image_read(f"layers:{image_ref}", _read)
 
 
 def _installed_pin() -> dict:
@@ -442,12 +448,15 @@ def _resolve_container_digest(container: str) -> str:
         # A registry digest is only comparable to the pin when it really came from a
         # registry: it must not be the image's own config id, and the repo half must
         # not be a bare local name with no registry host.
-        repo = subprocess.run(
-            ["docker", "image", "inspect", image_id,
-             "--format", "{{index .RepoDigests 0}}"],
-            capture_output=True, text=True, timeout=10,
-        )
-        repo_digest = repo.stdout.strip() if repo.returncode == 0 else ""
+        # RUN 268: memoized per request (image id -> RepoDigests[0]).
+        def _read_repo_digest() -> str:
+            repo = subprocess.run(
+                ["docker", "image", "inspect", image_id,
+                 "--format", "{{index .RepoDigests 0}}"],
+                capture_output=True, text=True, timeout=10,
+            )
+            return repo.stdout.strip() if repo.returncode == 0 else ""
+        repo_digest = _memo_image_read(f"repodigest:{image_id}", _read_repo_digest)
         if repo_digest and repo_digest not in ("<no value>", "[]"):
             _repo_digest_is_real = (
                 not repo_digest.endswith(image_id.split(":", 1)[-1])
@@ -1975,19 +1984,73 @@ def _container_image(container: str) -> str:
         return ""
 
 
+# --- RUN 268: request-scoped memo of IMAGE-level reads -----------------------
+#
+# MEASURED LIVE 2026-12-25 (dept-dragon-tech), two sessions up (demo-01 3 nodes +
+# demo-02 5 nodes), GET /api/sessions = 1310ms while each session's own record
+# is ~650ms -- the list pays the SUM of every session's resolve, and inside ONE
+# resolve the same image is read again for every node that runs it:
+#
+#   per node: 1 `docker inspect C --format {{.Image}}`   (container -> image id)
+#             + 2 `docker image inspect ID` (RepoTags, then the substrate label)
+#             + for a substrate node: 1 more container inspect (image id again),
+#               1 image RepoDigests read and 1 image RootFS.Layers read
+#
+#   5-node demo-02 = 17 docker calls (0.69s), 3-node demo-01 = 15 (0.64s),
+#   yet those 8 nodes run only 3 distinct images (alpine, aegis/srlinux,
+#   aegis/frr). The alpine pair alone costs 8 calls for 2 identical answers.
+#
+# The image-layer/tag/label reads are properties of an IMAGE ID, immutable while
+# the request runs, so a per-request memo is safe: one docker read per distinct
+# image, shared by every node and every session in that request. The node-level
+# inspect (container -> image id) is NOT memoized across requests -- a container
+# could be substituted between them, which is exactly what runtime_digest_live
+# exists to detect.
+#
+# Scope is a ContextVar set only by the session read endpoints; everywhere else
+# (start, grade, destroy) it is unset and every call goes straight to docker,
+# exactly as before.
+_IMAGE_READ_MEMO: contextvars.ContextVar = contextvars.ContextVar(
+    "aegis_image_read_memo", default=None)
+
+
+def _memo_image_read(key: str, compute):
+    """Compute an image-level read once per request. Unscoped => just compute."""
+    memo = _IMAGE_READ_MEMO.get()
+    if memo is None:
+        return compute()
+    if key not in memo:
+        memo[key] = compute()
+    return memo[key]
+
+
+class _image_read_scope:
+    """Scope: collapse repeated docker image reads to one per distinct image."""
+
+    def __enter__(self):
+        self._token = _IMAGE_READ_MEMO.set({})
+        return self
+
+    def __exit__(self, *exc):
+        _IMAGE_READ_MEMO.reset(self._token)
+        return False
+
+
 def _image_tags(image_ref: str) -> set:
     """Repo tags of a local image, as a set. Empty when untagged/unknown."""
-    try:
-        r = subprocess.run(
-            ["docker", "image", "inspect", image_ref,
-             "--format", "{{json .RepoTags}}"],
-            capture_output=True, text=True, timeout=10,
-        )
-        if r.returncode != 0:
+    def _read() -> set:
+        try:
+            r = subprocess.run(
+                ["docker", "image", "inspect", image_ref,
+                 "--format", "{{json .RepoTags}}"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if r.returncode != 0:
+                return set()
+            return set(json.loads(r.stdout.strip() or "null") or [])
+        except Exception:
             return set()
-        return set(json.loads(r.stdout.strip() or "null") or [])
-    except Exception:
-        return set()
+    return _memo_image_read(f"tags:{image_ref}", _read)
 
 
 def _is_aegis_substrate(image_ref: str) -> bool:
@@ -1997,16 +2060,18 @@ def _is_aegis_substrate(image_ref: str) -> bool:
     by install.sh and survives save/load, so it identifies the AEGIS substrate
     even when RepoTags is empty.
     """
-    try:
-        r = subprocess.run(
-            ["docker", "image", "inspect", image_ref,
-             "--format", '{{index .Config.Labels "aegis.frr.dockerfile.sha256"}}'],
-            capture_output=True, text=True, timeout=10,
-        )
-        label = r.stdout.strip() if r.returncode == 0 else ""
-        return bool(label) and label != "<no value>"
-    except Exception:
-        return False
+    def _read() -> bool:
+        try:
+            r = subprocess.run(
+                ["docker", "image", "inspect", image_ref,
+                 "--format", '{{index .Config.Labels "aegis.frr.dockerfile.sha256"}}'],
+                capture_output=True, text=True, timeout=10,
+            )
+            label = r.stdout.strip() if r.returncode == 0 else ""
+            return bool(label) and label != "<no value>"
+        except Exception:
+            return False
+    return _memo_image_read(f"substrate:{image_ref}", _read)
 
 
 def destroy_lab(lab: LabDef, session_id: str):
@@ -2461,6 +2526,13 @@ def submit_config(session_id: str, node: str):
 
 @app.get("/api/sessions")
 def list_sessions(request: Request = None):
+    # RUN 268: one image read per distinct image, shared across every session in
+    # this response (see _memo_image_read). Scoped to this call only.
+    with _image_read_scope():
+        return _list_sessions_body(request)
+
+
+def _list_sessions_body(request: Request = None):
     """Enumerate live sessions.
 
     Without this, the only way to stop or grade a session was to already know
@@ -2529,6 +2601,11 @@ def list_sessions(request: Request = None):
 
 @app.get("/api/sessions/{session_id}")
 def get_session(session_id: str):
+    with _image_read_scope():
+        return _get_session_body(session_id)
+
+
+def _get_session_body(session_id: str):
     session = SESSIONS.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")

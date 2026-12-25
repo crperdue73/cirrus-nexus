@@ -79,9 +79,15 @@ def _static() -> None:
         end = m.end() + nxt.start() if nxt else len(src)
         return src[start:end]
 
-    for fn in ("list_sessions", "get_session"):
-        b = body(fn)
-        check(f"static: {fn} exists in backend/main.py", bool(b), f"len={len(b)}")
+    # RUN 268 moved each endpoint's body into a helper (so the endpoint wrapper can
+    # open the per-request image-read scope); the one-resolve-per-session claims are
+    # about the body, so look there. The wrapper must also still exist.
+    for fn, body_fn in (("list_sessions", "_list_sessions_body"),
+                        ("get_session", "_get_session_body")):
+        check(f"static: endpoint {fn} exists in backend/main.py",
+              bool(body(fn)), f"len={len(body(fn))}")
+        b = body(body_fn)
+        check(f"static: {body_fn} exists in backend/main.py", bool(b), f"len={len(b)}")
         calls = b.count("_resolve_runtime_digest_once(")
         # the field-name string itself does not contain the call; count real calls
         decl = len(re.findall(r"_live\s*=\s*_resolve_runtime_digest_once\(", b))
