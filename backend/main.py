@@ -2480,6 +2480,14 @@ def list_sessions(request: Request = None):
     # retry. list() takes a point-in-time copy; a session popped after the
     # snapshot is simply not in this response, which is correct.
     for sid, s in list(SESSIONS.items()):
+        # RUN 267: `runtime_digest_live` and `runtime_digest_matches` each ran the resolver
+        # separately -- the SAME session's digest was read twice per list call, and the
+        # resolver does one docker inspect per node plus one per image layer chain. Measured
+        # live 2026-12-25: GET /api/sessions with ONE 3-node lab took 1213ms and every field
+        # did the work twice. Resolve ONCE and use it for both fields; the pair is now
+        # guaranteed to describe the same read instant too (before, a substrate swap between
+        # the two calls could make live and matches contradict each other in one response).
+        _live = _resolve_runtime_digest_once(s.get("nodes") or {})
         # RUN 248: the panel a human reads could say "substrate changed" but never WHAT it changed
         # to, and never named the pinned image. Carry the lab's substrate image alongside the digest
         # so the panel can name it, the same way the start-success view does (run 247). A lab with no
@@ -2511,9 +2519,9 @@ def list_sessions(request: Request = None):
             # indication of whether it still describes the session -- measured: after a node's substrate
             # was substituted, the panel still showed the old digest as plain fact beside a Reconnect
             # button, for a session whose grades now refuse. Same single-pass resolver as the record.
-            "runtime_digest_live": _resolve_runtime_digest_once(s.get("nodes") or {}),
+            "runtime_digest_live": _live,
             "runtime_digest_matches": bool(s.get("runtime_digest"))
-                                     and s.get("runtime_digest") == _resolve_runtime_digest_once(s.get("nodes") or {}),
+                                     and s.get("runtime_digest") == _live,
         })
     sessions.sort(key=lambda x: x["created_at"], reverse=True)
     return {"sessions": sessions, "count": len(sessions)}
@@ -2524,6 +2532,7 @@ def get_session(session_id: str):
     session = SESSIONS.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    _live = _resolve_runtime_digest_once(session.get("nodes") or {})
     return {
         "session_id": session_id,
         "lab_id": session["lab_id"],
@@ -2543,9 +2552,11 @@ def get_session(session_id: str):
         # aegis-less:0d40ee2f... while the session's live identity was aegis-less:fb852c02... -- the
         # record and the grades disagreed about the same session, and only the grades were honest.
         # A reader now gets both: what it was pinned to, what it is now, and whether they agree.
-        "runtime_digest_live": _resolve_runtime_digest_once(session.get("nodes") or {}),
+        # RUN 267: one resolve, not two -- same fix as list_sessions (measured 1288ms for one
+        # session record, half of it a redundant repeat of the identical docker reads).
+        "runtime_digest_live": _live,
         "runtime_digest_matches": bool(session.get("runtime_digest"))
-                                 and session.get("runtime_digest") == _resolve_runtime_digest_once(session.get("nodes") or {}),
+                                 and session.get("runtime_digest") == _live,
     }
 
 

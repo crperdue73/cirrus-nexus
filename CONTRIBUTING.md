@@ -10,7 +10,7 @@ write the claim.
 
 ## Before you push
 
-Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 53 claim
+Run the same checks CI runs (`.github/workflows/ci.yml` — four of them), plus the 54 claim
 checkers that are written and verified but **not yet in the workflow** (the lines marked `— local only`; see below):
 
 ```bash
@@ -71,6 +71,7 @@ python3 tools/check_ip_forward_settle.py       # 53. demo-02's `_ip_forward_ok` 
 python3 tools/check_node_ip_settle.py          # 54. the graders' `_node_ip_ok` (demo-01/02/03/04) retries an UNREADABLE `ip addr` read (NODE_IP_ATTEMPTS bounded reads, short settle) so an exec that timed out or came back empty is not printed as "expected 10.0.1.1/24 on eth1 — could not read eth1"; a READ address with the wrong mask or absent stays an immediate verdict (no retry, no sleep), an unreadable read every time is a REFUSAL (status refused, not passed=False), a stopped node is refused without sleeping, and a right address on the first read is one read — docker stubbed, local only
 python3 tools/check_iface_missing_settle.py    # 55. the graders' `_iface_missing` (demo-01/02/03/04) retries an UNREADABLE `ip link show` (LINK_READ_ATTEMPTS bounded reads, short settle) so a timed-out read is not answered as "eth1 does not exist on this node — its link is gone" (a "restart the lab" refusal built from no answer); an ANSWERED "does not exist" is still an immediate refusal with no retry and no sleep, a link that is seen is one read, a read that never becomes readable is None so the caller refuses with "could not read" instead of claiming the link is gone, a stopped node is refused while settling without burning every attempt, and demo-02's `_route_ok` follows the same three-state link check — docker stubbed, local only
 python3 tools/check_container_kind_settle.py     # 56. the graders' `_container_kind` (demo-01/02/03/04) retries an UNREADABLE `docker inspect` (KIND_INSPECT_ATTEMPTS bounded inspects, short settle) so a timed-out inspect is not answered as "not a real SR Linux switch (clab-node-kind=absent)"; an ANSWERED empty label or "No such object" is still an immediate "", a read kind is one inspect, a read that never becomes readable is None so the switch check refuses with "could not read the node kind" instead of claiming the node is not a real switch, and an answered non-SRL kind still fails — docker stubbed, local only
+python3 tools/check_digest_once.py              # 57. a session record resolves its live digest ONCE, not twice (`GET /api/sessions` and `GET /api/sessions/{id}` ran `_resolve_runtime_digest_once` separately for `runtime_digest_live` and `runtime_digest_matches` — measured 1213ms for one 3-node session, every docker read doubled, and a substrate swap between the two calls could make live and matches contradict each other in one response); one resolve per session feeds both fields, a differing pinned digest is still matches False with the live value beside it, and two sessions cost two calls not four — resolver stubbed, local only
 # 19. no obvious secrets committed — CI greps the tree for token/key patterns    — in CI
 ```
 

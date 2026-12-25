@@ -232,6 +232,7 @@ LOCAL_ONLY = [
     (CONTRIBUTING, "check_node_ip_settle"),
     (CONTRIBUTING, "check_iface_missing_settle"),
     (CONTRIBUTING, "check_container_kind_settle"),
+    (CONTRIBUTING, "check_digest_once"),
     (SECURITY, "check_prerequisites"), (SECURITY, "check_install_narrative"),
     (SECURITY, "check_lab_assets"), (SECURITY, "check_api_doc"),
     (SECURITY, "check_api_exposure"),
@@ -277,6 +278,7 @@ LOCAL_ONLY = [
     (SECURITY, "check_node_ip_settle"),
     (SECURITY, "check_iface_missing_settle"),
     (SECURITY, "check_container_kind_settle"),
+    (SECURITY, "check_digest_once"),
 ]
 
 # SECURITY.md's own count of the checkers it says are not CI steps ("Eleven further claim checkers").
